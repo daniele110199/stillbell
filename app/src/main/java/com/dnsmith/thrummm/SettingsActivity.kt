@@ -76,7 +76,7 @@ class SettingsActivity : Activity() {
             addView(LinearLayout(context).apply {
                 orientation = LinearLayout.VERTICAL
                 setPadding(ui.dp(24), ui.dp(16), ui.dp(24), ui.dp(4))
-                addView(ui.pageTitle("Thrummm"))
+                addView(ui.pageTitle("Vibration & calls"))
                 addView(ui.spacer(16))
                 addView(
                     ui.Choice(Tab.values().map { it.label to it }, tab, fill = true) { showTab(it) },

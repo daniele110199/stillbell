@@ -18,11 +18,11 @@ android {
     compileSdk = 34
 
     defaultConfig {
-        applicationId = "com.dnsmith.thrummm"
+        applicationId = "app.stillbell.notifications"
         minSdk = 31
         targetSdk = 33
-        versionCode = 1
-        versionName = "1.0"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     signingConfigs {

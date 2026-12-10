@@ -41,7 +41,9 @@ object Buzzer {
     var looping = false
         private set
 
-    fun vibrate(context: Context, timings: LongArray) {
+    fun supportsStrength(context: Context): Boolean = vibrator(context)?.hasAmplitudeControl() == true
+
+    fun vibrate(context: Context, timings: LongArray, strength: VibrationStrength = VibrationStrength.SYSTEM) {
         // A notification buzz would replace the call loop; let the call win.
         if (looping) return
         val vibrator = vibrator(context) ?: return
@@ -52,8 +54,15 @@ object Buzzer {
         val holdMs = maxOf(timings.sum(), MIN_HOLD_MS)
 
         clearPendingCancel()
+        val amplitude = strength.amplitude
+        val effect = if (amplitude != null && vibrator.hasAmplitudeControl()) {
+            val amplitudes = IntArray(held.size) { index -> if (index % 2 == 0) 0 else amplitude }
+            VibrationEffect.createWaveform(held, amplitudes, held.lastIndex)
+        } else {
+            VibrationEffect.createWaveform(held, held.lastIndex)
+        }
         @Suppress("DEPRECATION") // vibrate(effect, VibrationAttributes) needs API 33
-        vibrator.vibrate(VibrationEffect.createWaveform(held, held.size - 1), notificationAttrs)
+        vibrator.vibrate(effect, notificationAttrs)
         pendingCancel = Runnable { pendingCancel = null; vibrator.cancel() }
             .also { handler.postDelayed(it, holdMs) }
     }

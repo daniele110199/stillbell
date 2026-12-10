@@ -1,10 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- The activity paints its own sky edge to edge; the window is just a dark canvas
-         behind it, with transparent system bars. -->
-    <style name="Theme.Thrummm" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@android:color/black</item>
+    <style name="Theme.Thrummm" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">#F8F7FC</item>
+        <item name="android:windowSplashScreenBackground">#F8F7FC</item>
         <item name="android:statusBarColor">@android:color/transparent</item>
-        <item name="android:navigationBarColor">@android:color/transparent</item>
+        <item name="android:navigationBarColor">#F8F7FC</item>
+        <item name="android:windowLightStatusBar">true</item>
+        <item name="android:windowLightNavigationBar">true</item>
+        <item name="android:colorAccent">#544193</item>
+        <item name="android:fontFamily">sans</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>
