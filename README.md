@@ -8,6 +8,8 @@ Stillbell is an Android notification manager. Use rules to dismiss repeat alerts
 
 [Get started](#get-started) · [Rule actions](#rule-actions) · [Privacy](#privacy) · [Build from source](#build-from-source)
 
+<img src="assets/screenshots/stillbell-rule-editor.png" width="340" alt="Stillbell’s New rule screen showing app, text, and time filters with the Dismiss action selected">
+
 ## Get started
 
 1. Download the APK above on your Android phone and open it from **Downloads**.
