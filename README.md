@@ -4,13 +4,16 @@ Stillbell is an Android notification manager. Use rules to dismiss repeat alerts
 
 **Android 12 or newer** · **GPL-3.0-or-later**
 
+**[Download Stillbell 1.2 (.apk)](https://github.com/daniele110199/stillbell/raw/refs/heads/main/downloads/Stillbell-1.2.apk)**
+
 [Get started](#get-started) · [Rule actions](#rule-actions) · [Privacy](#privacy) · [Build from source](#build-from-source)
 
 ## Get started
 
-1. [Build and install the APK](#build-from-source).
-2. Open Stillbell, tap **Enable notification access**, and allow access in Android Settings.
-3. In **Rules**, tap **New rule**. Choose the apps to watch, optionally enter text to match or set a daily time window, then choose an action and tap **Save rule**.
+1. Download the APK above on your Android phone and open it from **Downloads**.
+2. Tap **Install**. If Android prompts you, allow installs from the browser or file manager you used to open the APK, then return to the installer.
+3. Open Stillbell, tap **Enable notification access**, and allow access in Android Settings. If Android labels the toggle as restricted, see [Google’s instructions for allowing restricted settings](https://support.google.com/android/answer/12623953).
+4. In **Rules**, tap **New rule**. Choose the apps to watch, optionally enter text to match or set a daily time window, then choose an action and tap **Save rule**.
 
 Start with a **5-minute Cooldown** for a busy chat app. The first alert stays in the shade, and Stillbell dismisses repeats during that window. Choose conversation grouping to give each chat its own cooldown.
 
