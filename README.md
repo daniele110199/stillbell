@@ -1,45 +1,65 @@
 # Stillbell
 
-Stillbell is a local Android notification manager built from [Thrummm](https://github.com/dnsmith124/thrummm). It needs Android 12 or newer.
+Stillbell is an Android notification manager. Use rules to dismiss repeat alerts, bring notifications back together, or give an app its own vibration pattern. Rules and notification history stay on your phone.
 
-## Install
+**Android 12 or newer** · **GPL-3.0-or-later**
 
-Open the APK on your phone, then open Stillbell and tap **Enable notification access**. With USB debugging, you can also install with `adb install -r Stillbell.apk`.
+[Get started](#get-started) · [Rule actions](#rule-actions) · [Privacy](#privacy) · [Build from source](#build-from-source)
 
-## Rules
+## Get started
 
-Choose apps, optional text, and an optional daily time window. The first enabled rule that matches runs. Open a saved rule’s menu to move, duplicate, or delete it.
+1. [Build and install the APK](#build-from-source).
+2. Open Stillbell, tap **Enable notification access**, and allow access in Android Settings.
+3. In **Rules**, tap **New rule**. Choose the apps to watch, optionally enter text to match or set a daily time window, then choose an action and tap **Save rule**.
 
-| Action | Result |
+Start with a **5-minute Cooldown** for a busy chat app. The first alert stays in the shade, and Stillbell dismisses repeats during that window. Choose conversation grouping to give each chat its own cooldown.
+
+## Rule actions
+
+| Action | What it does |
 | --- | --- |
-| Dismiss | Removes matching notifications from the shade. |
-| Cooldown | Keeps the first notification and dismisses repeats for the selected interval. Group by app or conversation. |
-| Snooze | Asks Android to return the original notification after a delay. |
-| Batch | Asks Android to return originals together at the next interval boundary. |
-| Remind | Sends a Stillbell notification if the original is still in the shade. Android can delay reminders, and reboot clears scheduled reminders. |
-| Vibrate | Plays a preset or custom pulse pattern, with strength control on supported devices. |
-| Keep | Leaves the notification in place and skips rules below it. |
+| **Dismiss** | Removes matching notifications from the notification shade. |
+| **Cooldown** | Keeps the first notification and dismisses repeats for a set time. Group by app or conversation. |
+| **Snooze** | Asks Android to bring each original notification back after a delay. |
+| **Batch** | Asks Android to bring matching notifications back together at the next interval boundary. |
+| **Remind** | Posts a Stillbell reminder if the original notification is still in the shade. |
+| **Vibrate** | Plays a preset or custom vibration pattern. Vibration strength is adjustable on supported devices. |
+| **Keep** | Leaves the notification in place and skips the remaining rules. |
 
-Dismiss, Cooldown, Snooze, and Batch run after Android posts the original notification. Sound or vibration from the posting app can start before Stillbell acts. Android controls when snoozed notifications return. Calls, alarms, and ongoing notifications are excluded from rules.
+Stillbell checks rules from top to bottom and runs the first enabled match. Text matching is case-insensitive and checks the notification title and body. Use the menu on a saved rule to move, duplicate, or delete it. For example, put a **Keep** rule for alerts containing “urgent” above a **Batch** rule for the same app.
 
-Select **Set up vibration** and tap **Pattern** to build and test a chain of short, medium, and long pulses and pauses. Drag blocks to add or reorder them, or tap a block to add or edit it. **Original app alerts** opens Android’s settings for the source app.
+### Vibration and history
 
-Search recent notifications in **History** and tap an entry to create a rule for its app. **Settings** has a global pause, history controls, and Thrummm’s per-app vibration patterns and incoming-call vibration loop.
+- In **Rules**, tap **Set up vibration**, then **Pattern** to arrange and test a sequence of pulses and pauses. **Original app alerts** opens Android’s settings for the source app.
+- **History** shows recent notifications and their rule outcomes. Search the list and tap an entry to create a rule for its app.
+- **Settings** includes a global pause, history controls, and Thrummm’s per-app vibration patterns and incoming-call vibration loop.
+
+### How Android handles alerts
+
+Stillbell acts after Android posts a notification, so the source app’s sound or vibration may already have started. Android controls when snoozed and batched notifications return. Stillbell leaves calls, alarms, and ongoing notifications out of its rules. Android can delay reminders, and reboot clears scheduled reminders.
 
 ## Privacy
 
-Stillbell has no `INTERNET` permission. The 500 most recent history entries, including their titles and text, stay on the device. Turn off recording or clear existing entries in Settings. Android may redact sensitive notification text.
+Stillbell works offline and has no Android internet permission. With history enabled, it stores up to 500 recent entries on the device, including the notification title, text, and rule outcome. Android may redact sensitive content before Stillbell receives it. Use **Settings → History** to turn off recording or clear existing entries.
 
-## Build
+## Build from source
 
-Use JDK 17 and Android SDK platform 34. Set `ANDROID_HOME` or add `sdk.dir` to `local.properties`.
+You’ll need JDK 17 and Android SDK Platform 34. Set `ANDROID_HOME` to your SDK directory or add `sdk.dir` to `local.properties`.
 
 ```sh
+git clone https://github.com/daniele110199/stillbell.git
+cd stillbell
 ./gradlew assembleRelease
 ```
 
-The installable APK is at `app/build/outputs/apk/release/app-release.apk`. Without `keystore.properties`, the build uses the local debug signing key. Keep the signing key for future updates.
+Open `app/build/outputs/apk/release/app-release.apk` on your phone, or install it over USB with USB debugging enabled.
+
+```sh
+adb install -r app/build/outputs/apk/release/app-release.apk
+```
+
+On Windows, use `gradlew.bat` in place of `./gradlew`. For your own release signing key, copy [keystore.properties.example](keystore.properties.example) to `keystore.properties` and fill in the values. The build uses your local debug key by default. Use the same signing key for future updates.
 
 ## Credits and license
 
-[Thrummm](https://github.com/dnsmith124/thrummm), including its vibration and call engine, was created by David Smith. The vibration settings draw on [SideSuite](https://github.com/side-suite). Inter is distributed under the [SIL Open Font License](app/src/main/assets/Inter-LICENSE.txt). Stillbell is licensed under [GPL-3.0 or later](LICENSE).
+Stillbell is based on David Smith’s [Thrummm](https://github.com/dnsmith124/thrummm), which provides the original vibration and call engine. The vibration settings draw on [SideSuite](https://github.com/side-suite). The app is licensed under the [GNU GPL v3.0 or later](LICENSE). Inter is distributed under the [SIL Open Font License](app/src/main/assets/Inter-LICENSE.txt).
