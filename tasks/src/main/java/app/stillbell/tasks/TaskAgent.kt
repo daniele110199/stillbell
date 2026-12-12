@@ -69,13 +69,13 @@ internal object TaskAgent {
                     e.unauthorized -> Outcome.STOPPED
                     e.retryable -> Outcome.RETRY
                     else -> {
-                        store.failInbox(batch.map { it.id })
+                        reportFailed(store, batch, store.failInbox(batch.map { it.id }))
                         if (store.pendingCount() > 0) Outcome.RETRY else Outcome.DONE
                     }
                 }
             } catch (e: Exception) {
                 TasksModule.noteResult(context, "Unexpected answer: ${e.javaClass.simpleName}", rejected = false)
-                store.failInbox(batch.map { it.id })
+                reportFailed(store, batch, store.failInbox(batch.map { it.id }))
                 return if (store.pendingCount() > 0) Outcome.RETRY else Outcome.DONE
             }
             val byId = drafts.associateBy { it.inboxId }
@@ -87,17 +87,31 @@ internal object TaskAgent {
                 when {
                     draft == null -> unanswered += entry.id
                     draft.isTask -> {
-                        if (store.merge(draft, entry.app, entry.key, System.currentTimeMillis()) == "created") created++
+                        val merge = store.merge(draft, entry.app, entry.key, System.currentTimeMillis())
+                        merge.taskId?.let { id -> store.byId(id)?.let { TaskActions.schedule(context, it) } }
+                        if (merge.outcome == "created") created++
+                        TasksModule.report(entry, when (merge.outcome) {
+                            "created" -> "Task created"
+                            "updated" -> "Task updated"
+                            else -> "Dismissed before"
+                        })
                         handled += entry.id
                     }
-                    else -> handled += entry.id
+                    else -> {
+                        TasksModule.report(entry, "Not a task")
+                        handled += entry.id
+                    }
                 }
             }
             store.markInbox(handled, "done")
-            store.failInbox(unanswered)
+            reportFailed(store, batch, store.failInbox(unanswered))
             TasksModule.noteResult(context, null, rejected = false, created = created)
         }
         return if (store.pendingCount() > 0) Outcome.RETRY else Outcome.DONE
+    }
+
+    private fun reportFailed(store: TaskStore, batch: List<InboxEntry>, failed: List<Long>) {
+        batch.filter { it.id in failed }.forEach { TasksModule.report(it, "Task failed") }
     }
 
     private fun appLabel(context: Context, pkg: String): String = runCatching {

@@ -95,7 +95,7 @@ class VibeListenerService : NotificationListenerService() {
             // The original notification always stays in the shade; Tasks only takes a copy.
             Effect.TASK -> {
                 val thread = sbn.notification.shortcutId ?: title
-                if (TasksModule.enqueue(this, sbn.key, sbn.packageName, title, body, thread, now)) "Queued for task"
+                if (TasksModule.enqueue(this, sbn.key, sbn.packageName, title, body, thread, now)) StillbellApp.QUEUED_FOR_TASK
                 else "Kept"
             }
             Effect.DISMISS -> {

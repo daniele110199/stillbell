@@ -31,6 +31,8 @@ data class Task(
     val snoozedUntil: Long?,
     val snoozeCount: Int,
     val sourceApp: String,
+    val snoozePlan: String,
+    val closedAt: Long?,
 )
 
 /**
@@ -83,29 +85,71 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
         }
     }
 
-    /** Active tasks in the order to do them: soonest deadline first, then priority, undated last. */
-    fun active(): List<Task> = readableDatabase.rawQuery(
-        """SELECT id, title, notes, language, deadline, remind_at, priority, status, snoozed_until, snooze_count, source_app
-           FROM tasks WHERE status IN ('OPEN', 'SNOOZED', 'PASSED')
-           ORDER BY status = 'PASSED', deadline IS NULL, deadline,
-                    CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id""",
-        null,
-    ).use { cursor ->
-        buildList {
-            while (cursor.moveToNext()) add(Task(
-                id = cursor.getLong(0),
-                title = cursor.getString(1),
-                notes = cursor.getString(2).orEmpty(),
-                language = cursor.getString(3).orEmpty(),
-                deadline = if (cursor.isNull(4)) null else cursor.getLong(4),
-                remindAt = if (cursor.isNull(5)) null else cursor.getLong(5),
-                priority = cursor.getString(6),
-                status = runCatching { TaskStatus.valueOf(cursor.getString(7)) }.getOrDefault(TaskStatus.OPEN),
-                snoozedUntil = if (cursor.isNull(8)) null else cursor.getLong(8),
-                snoozeCount = cursor.getInt(9),
-                sourceApp = cursor.getString(10).orEmpty(),
-            ))
+    private val columns = "id, title, notes, language, deadline, remind_at, priority, status, snoozed_until, " +
+        "snooze_count, source_app, snooze_plan, closed_at"
+
+    private fun select(where: String, args: Array<String>? = null, order: String = "id"): List<Task> =
+        readableDatabase.rawQuery("SELECT $columns FROM tasks WHERE $where ORDER BY $order", args).use { cursor ->
+            buildList {
+                while (cursor.moveToNext()) add(Task(
+                    id = cursor.getLong(0),
+                    title = cursor.getString(1),
+                    notes = cursor.getString(2).orEmpty(),
+                    language = cursor.getString(3).orEmpty(),
+                    deadline = if (cursor.isNull(4)) null else cursor.getLong(4),
+                    remindAt = if (cursor.isNull(5)) null else cursor.getLong(5),
+                    priority = cursor.getString(6),
+                    status = runCatching { TaskStatus.valueOf(cursor.getString(7)) }.getOrDefault(TaskStatus.OPEN),
+                    snoozedUntil = if (cursor.isNull(8)) null else cursor.getLong(8),
+                    snoozeCount = cursor.getInt(9),
+                    sourceApp = cursor.getString(10).orEmpty(),
+                    snoozePlan = cursor.getString(11).orEmpty(),
+                    closedAt = if (cursor.isNull(12)) null else cursor.getLong(12),
+                ))
+            }
         }
+
+    /**
+     * What the Tasks tab lists, in the order to do them: soonest deadline first, then priority,
+     * undated last. Done tasks stay visible for a week so they can be reopened.
+     */
+    fun listed(): List<Task> = select(
+        "status IN ('OPEN', 'SNOOZED', 'PASSED', 'DONE')",
+        order = "deadline IS NULL, deadline, CASE priority WHEN 'high' THEN 0 WHEN 'normal' THEN 1 ELSE 2 END, id",
+    )
+
+    /** Tasks that may still need an alarm. */
+    fun scheduled(): List<Task> = select("status IN ('OPEN', 'SNOOZED')")
+
+    fun byId(id: Long): Task? = select("id = ?", arrayOf(id.toString())).firstOrNull()
+
+    fun setStatus(id: Long, status: TaskStatus, now: Long, snoozedUntil: Long? = null, countSnooze: Boolean = false) {
+        writableDatabase.execSQL(
+            "UPDATE tasks SET status = ?, snoozed_until = ?, updated = ?, closed_at = ?" +
+                (if (countSnooze) ", snooze_count = snooze_count + 1" else "") + " WHERE id = ?",
+            arrayOf<Any?>(
+                status.name, snoozedUntil, now,
+                if (status == TaskStatus.OPEN || status == TaskStatus.SNOOZED) null else now, id,
+            ),
+        )
+    }
+
+    /** The reminder has been shown; a reboot shouldn't show it again. */
+    fun clearReminder(id: Long) {
+        writableDatabase.execSQL("UPDATE tasks SET remind_at = NULL WHERE id = ?", arrayOf<Any>(id))
+    }
+
+    /** Ids of open or snoozed tasks whose deadline has gone by; the caller marks them passed. */
+    fun overdue(now: Long): List<Long> = select(
+        "status IN ('OPEN', 'SNOOZED') AND deadline IS NOT NULL AND deadline <= ?", arrayOf(now.toString()),
+    ).map { it.id }
+
+    /** Forgets done and passed tasks after a week, and dismissed ones after 30 days. */
+    fun cleanUp(now: Long) {
+        writableDatabase.delete(
+            "tasks", "(status IN ('DONE', 'PASSED') AND COALESCE(closed_at, updated) < ?) OR (status = 'DISMISSED' AND closed_at < ?)",
+            arrayOf((now - KEEP_CLOSED).toString(), (now - DISMISS_MEMORY).toString()),
+        )
     }
 
     fun markInbox(ids: Collection<Long>, state: String) {
@@ -116,11 +160,19 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
         purgeInbox()
     }
 
-    /** Counts a failed attempt; after [MAX_ATTEMPTS] the notification is given up on. */
-    fun failInbox(ids: Collection<Long>) {
-        if (ids.isEmpty()) return
-        writableDatabase.execSQL("UPDATE task_inbox SET attempts = attempts + 1 WHERE id IN (${ids.joinToString(",")})")
+    /**
+     * Counts a failed attempt; after [MAX_ATTEMPTS] the notification is given up on.
+     * Returns the ids that were just given up on.
+     */
+    fun failInbox(ids: Collection<Long>): List<Long> {
+        if (ids.isEmpty()) return emptyList()
+        val list = ids.joinToString(",")
+        writableDatabase.execSQL("UPDATE task_inbox SET attempts = attempts + 1 WHERE id IN ($list)")
+        val failed = readableDatabase.rawQuery(
+            "SELECT id FROM task_inbox WHERE id IN ($list) AND state = 'pending' AND attempts >= $MAX_ATTEMPTS", null,
+        ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getLong(0)) } }
         writableDatabase.execSQL("UPDATE task_inbox SET state = 'failed' WHERE attempts >= $MAX_ATTEMPTS AND state = 'pending'")
+        return failed
     }
 
     private fun purgeInbox() {
@@ -146,10 +198,12 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
         arrayOf((now - DISMISS_MEMORY).toString()),
     ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
 
-    /** Inserts a new task or updates the matching open one. Returns "created", "updated" or "skipped". */
-    fun merge(draft: TaskDraft, sourceApp: String, sourceKey: String, now: Long): String {
+    data class Merge(val outcome: String, val taskId: Long?)
+
+    /** Inserts a new task or updates the matching open one. Outcome is "created", "updated" or "skipped". */
+    fun merge(draft: TaskDraft, sourceApp: String, sourceKey: String, now: Long): Merge {
         val db = writableDatabase
-        if (draft.dedupeKey.isNotEmpty() && draft.dedupeKey in dismissedKeys(now)) return "skipped"
+        if (draft.dedupeKey.isNotEmpty() && draft.dedupeKey in dismissedKeys(now)) return Merge("skipped", null)
         val existing = draft.updatesTaskId?.takeIf { openTaskExists(it) }
             ?: draft.dedupeKey.takeIf { it.isNotEmpty() }?.let { key ->
                 db.rawQuery(
@@ -169,14 +223,13 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
         }
         return if (existing != null) {
             db.update("tasks", values, "id = ?", arrayOf(existing.toString()))
-            "updated"
+            Merge("updated", existing)
         } else {
             values.put("status", TaskStatus.OPEN.name)
             values.put("source_app", sourceApp)
             values.put("source_key", sourceKey)
             values.put("created", now)
-            db.insertOrThrow("tasks", null, values)
-            "created"
+            Merge("created", db.insertOrThrow("tasks", null, values))
         }
     }
 
@@ -194,6 +247,7 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
         const val MAX_BODY = 1000
         private const val MAX_ATTEMPTS = 3
         private const val DISMISS_MEMORY = 30L * 86_400_000L
+        private const val KEEP_CLOSED = 7L * 86_400_000L
 
         @Volatile private var instance: TaskStore? = null
 

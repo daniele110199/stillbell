@@ -49,6 +49,12 @@ class NotificationLog private constructor(context: Context) :
         }
     }
 
+    /** Replaces a placeholder outcome once the real one is known, e.g. what the Tasks agent decided. */
+    fun updateOutcome(app: String, time: Long, from: String, to: String) {
+        writableDatabase.update("history", ContentValues().apply { put("outcome", to) },
+            "app = ? AND time = ? AND outcome = ?", arrayOf(app, time.toString(), from))
+    }
+
     fun clear() { writableDatabase.delete("history", null, null) }
 
     fun trackSnooze(key: String, until: Long) {

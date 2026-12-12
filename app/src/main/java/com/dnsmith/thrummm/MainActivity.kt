@@ -34,6 +34,7 @@ import android.widget.Toast
 import app.stillbell.tasks.Provider
 import app.stillbell.tasks.ProviderException
 import app.stillbell.tasks.Task
+import app.stillbell.tasks.TaskActions
 import app.stillbell.tasks.TaskStatus
 import app.stillbell.tasks.TasksModule
 import java.text.DateFormat
@@ -98,7 +99,8 @@ class MainActivity : Activity() {
 
     private fun signatureOfTasks(): String {
         val status = TasksModule.status(this)
-        return "${TasksModule.pendingCount(this)}|${status.lastRun}|${TasksModule.tasks(this).size}"
+        val tasks = TasksModule.tasks(this).joinToString { "${it.id}${it.status}${it.snoozedUntil}" }
+        return "${TasksModule.pendingCount(this)}|${status.lastRun}|$tasks"
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -112,8 +114,18 @@ class MainActivity : Activity() {
         ruleFilter = savedInstanceState?.getInt("rule_filter") ?: 0
         historyQuery = savedInstanceState?.getString("history_query").orEmpty()
         onlyHandled = savedInstanceState?.getBoolean("history_handled") == true
+        if (savedInstanceState == null && intent?.getBooleanExtra(TaskActions.EXTRA_OPEN, false) == true) page = Page.TASKS
         loadApps()
         show(savedInstanceState?.getInt("scroll") ?: 0)
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (intent.getBooleanExtra(TaskActions.EXTRA_OPEN, false) && draft == null && chainDraft == null && !picking) {
+            page = Page.TASKS
+            show()
+        }
     }
 
     override fun onResume() {
@@ -1203,13 +1215,24 @@ class MainActivity : Activity() {
                 Toast.makeText(this@MainActivity, "Sending when the network is available", Toast.LENGTH_SHORT).show()
             })
             content.gap(21)
-            content.addView(section("To do"))
-            content.gap(9)
-            val tasks = TasksModule.tasks(this@MainActivity)
-            if (tasks.isEmpty()) content.addView(emptyCard("No tasks yet. Add a Make task rule in Rules.", "check"))
-            else tasks.forEach { task ->
-                content.addView(taskCard(task))
+            if (!manager.areNotificationsEnabled()) {
                 content.gap(8)
+                content.addView(option("Allow task reminders", "Notifications are off, so reminders can't be shown",
+                    "bell", Tone.peach, Tone.brown, ::requestReminderAccess))
+            }
+            val tasks = TasksModule.tasks(this@MainActivity)
+            if (tasks.isEmpty()) {
+                content.gap(21)
+                content.addView(emptyCard("No tasks yet. Add a Make task rule in Rules.", "check"))
+            }
+            taskGroups(tasks).forEach { (title, group) ->
+                content.gap(21)
+                content.addView(section(title))
+                content.gap(9)
+                group.forEach { task ->
+                    content.addView(taskCard(task))
+                    content.gap(8)
+                }
             }
             content.gap(21)
             content.addView(option("Turn off Tasks", "Deletes your API key. Your tasks stay.", "close", Tone.pink, Tone.rose) {
@@ -1300,6 +1323,7 @@ class MainActivity : Activity() {
                 tasksProvider = null
                 tasksModel = ""
                 show()
+                if (!manager.areNotificationsEnabled()) requestReminderAccess()
             } else Toast.makeText(this@MainActivity, "Couldn't save the key", Toast.LENGTH_SHORT).show()
         }, LinearLayout.LayoutParams(-1, -2))
     }
@@ -1366,19 +1390,75 @@ class MainActivity : Activity() {
 
     private fun moment(time: Long) = "${date.format(Date(time))} · ${clock.format(Date(time))}"
 
+    /** Today, Upcoming, Someday, Snoozed, Passed and Done, in the order to work through them. */
+    private fun taskGroups(tasks: List<Task>): List<Pair<String, List<Task>>> {
+        val endOfToday = Calendar.getInstance().apply {
+            set(Calendar.HOUR_OF_DAY, 23); set(Calendar.MINUTE, 59); set(Calendar.SECOND, 59)
+        }.timeInMillis
+        val open = tasks.filter { it.status == TaskStatus.OPEN }
+        return listOf(
+            "Today" to open.filter { it.deadline != null && it.deadline!! <= endOfToday },
+            "Upcoming" to open.filter { it.deadline != null && it.deadline!! > endOfToday },
+            "Someday" to open.filter { it.deadline == null },
+            "Snoozed" to tasks.filter { it.status == TaskStatus.SNOOZED }.sortedBy { it.snoozedUntil },
+            "Passed" to tasks.filter { it.status == TaskStatus.PASSED },
+            "Done" to tasks.filter { it.status == TaskStatus.DONE }.sortedByDescending { it.closedAt },
+        ).filter { it.second.isNotEmpty() }
+    }
+
     private fun taskCard(task: Task) = with(ui) {
-        val passed = task.status == TaskStatus.PASSED
-        val deadline = task.deadline?.let { "Due ${moment(it)}" }
+        val closed = task.status == TaskStatus.PASSED || task.status == TaskStatus.DONE
         val detail = listOfNotNull(
-            if (passed) "Passed" else if (task.status == TaskStatus.SNOOZED) "Snoozed" else null,
-            deadline,
+            when (task.status) {
+                TaskStatus.SNOOZED -> task.snoozedUntil?.let { "Until ${moment(it)}" } ?: "Snoozed"
+                else -> null
+            },
+            task.deadline?.let { "Due ${moment(it)}" },
             task.sourceApp.takeIf { it.isNotEmpty() }?.let(::appLabel),
         ).joinToString(" · ")
+        val high = task.priority == "high" && !closed
         infoCard(
-            task.title, detail, "check",
-            if (task.priority == "high" && !passed) Tone.pink else Tone.lavender,
-            if (task.priority == "high" && !passed) Tone.rose else Tone.violet,
-        ).apply { if (passed) alpha = .6f }
+            task.title, detail, if (task.status == TaskStatus.DONE) "check" else "bell",
+            if (high) Tone.pink else if (closed) Tone.line else Tone.lavender,
+            if (high) Tone.rose else if (closed) Tone.secondary else Tone.violet,
+        ).apply {
+            if (closed) alpha = .65f
+            ripple(this, 22) { taskMenu(task) }
+            contentDescription = "${task.title}. $detail"
+        }
+    }
+
+    private fun taskMenu(task: Task) {
+        val actions = ArrayList<Pair<String, () -> Unit>>()
+        fun add(label: String, run: () -> Unit) { actions += label to run }
+        if (task.status == TaskStatus.OPEN || task.status == TaskStatus.SNOOZED) {
+            add("Done") { TaskActions.done(this, task.id) }
+            TaskActions.nextSnooze(task)?.let { next -> add("Snooze · ${next.label}") { TaskActions.snooze(this, task.id) } }
+        } else {
+            add("Reopen") { TaskActions.reopen(this, task.id) }
+        }
+        if (task.status != TaskStatus.DONE) add("Dismiss") { TaskActions.dismiss(this, task.id) }
+        val source = task.sourceApp.takeIf { it.isNotEmpty() }?.let { packageManager.getLaunchIntentForPackage(it) }
+        if (source != null) add("Open ${appLabel(task.sourceApp)}") { startActivity(source) }
+        val message = listOfNotNull(
+            task.notes.takeIf { it.isNotBlank() },
+            task.deadline?.let { "Due ${moment(it)}" },
+            task.remindAt?.let { "Reminder ${moment(it)}" },
+            "Snoozed ${task.snoozeCount} of ${TaskActions.MAX_SNOOZES} times".takeIf { task.snoozeCount > 0 },
+        ).joinToString("\n")
+        val dialog = AlertDialog.Builder(this).setTitle(task.title)
+        if (message.isNotEmpty()) dialog.setMessage(message)
+        // Items and a message can't share an AlertDialog, so actions go in a list of buttons.
+        val list = ui.column().apply { ui.padding(this, 17, 4) }
+        val shown = dialog.setView(list).setNegativeButton("Close", null).create()
+        actions.forEach { (label, run) ->
+            list.addView(ui.button(label) {
+                shown.dismiss()
+                run()
+                show(scroll.scrollY)
+            }, LinearLayout.LayoutParams(-1, -2).apply { topMargin = ui.dp(8) })
+        }
+        shown.show()
     }
 
     private fun infoCard(title: String, detail: String, icon: String, fill: Int, tint: Int) = with(ui) {

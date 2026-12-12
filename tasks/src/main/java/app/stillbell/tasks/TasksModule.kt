@@ -93,9 +93,23 @@ object TasksModule {
         return true
     }
 
+    /**
+     * Set by the app to update its notification history when the agent decides what a queued
+     * notification became. Called on a background thread with the notification's app and time.
+     */
+    @Volatile var historyHook: ((app: String, time: Long, outcome: String) -> Unit)? = null
+
+    internal fun report(entry: InboxEntry, outcome: String) {
+        runCatching { historyHook?.invoke(entry.app, entry.time, outcome) }
+    }
+
     fun pendingCount(context: Context): Int = TaskStore.get(context).pendingCount()
 
-    fun tasks(context: Context): List<Task> = TaskStore.get(context).active()
+    /** The Tasks tab's list. Marks passed tasks first, so the list is never stale. */
+    fun tasks(context: Context): List<Task> {
+        TaskActions.sweep(context)
+        return TaskStore.get(context).listed()
+    }
 
     fun status(context: Context): TasksStatus = prefs(context).run {
         TasksStatus(
