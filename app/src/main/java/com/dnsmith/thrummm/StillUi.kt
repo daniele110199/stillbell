@@ -217,6 +217,17 @@ internal class Glyph(context: android.content.Context, private val name: String,
                 line(8f, 19f, 16f, 19f)
             }
             "search" -> { circle(10f, 10f, 6f); line(15f, 15f, 20f, 20f) }
+            "calendar" -> {
+                canvas.drawRoundRect(RectF(4f, 5f, 20f, 20f), 2.5f, 2.5f, ink)
+                line(4f, 10f, 20f, 10f)
+                line(8f, 3f, 8f, 7f)
+                line(16f, 3f, 16f, 7f)
+            }
+            "spark" -> {
+                line(12f, 3f, 14f, 10f, 21f, 12f, 14f, 14f, 12f, 21f, 10f, 14f, 3f, 12f, 10f, 10f, 12f, 3f)
+                line(19f, 3f, 19f, 7f)
+                line(17f, 5f, 21f, 5f)
+            }
             "more" -> {
                 ink.style = Paint.Style.FILL
                 for (x in listOf(5f, 12f, 19f)) circle(x, 12f, 1.4f)

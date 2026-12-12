@@ -93,6 +93,50 @@ object TaskActions {
         store.byId(before.id)?.let { schedule(context, it) }
     }
 
+    /**
+     * After the model found an event for [id]: adds it to the calendar when the calendar setting
+     * is on and the time is certain, or moves the event Stillbell added before. Guessed times
+     * wait for the user's "Add to calendar".
+     */
+    fun autoAddEvent(context: Context, id: Long, sourceLabel: String) {
+        val task = TaskStore.get(context).byId(id) ?: return
+        val event = task.eventProposal ?: return
+        if (!TaskCalendar.enabled(context)) return
+        val linked = task.eventId?.takeIf { TaskCalendar.exists(context, it) }
+        when {
+            linked != null -> if (task.eventOwned && event.certain) TaskCalendar.update(context, linked, event, eventNotes(task, sourceLabel))
+            event.certain -> addEvent(context, id, sourceLabel)
+        }
+    }
+
+    /** Adds the task's event to the calendar now. Returns false without a permission or a calendar. */
+    fun addEvent(context: Context, id: Long, sourceLabel: String = ""): Boolean {
+        val store = TaskStore.get(context)
+        val task = store.byId(id) ?: return false
+        val event = task.eventProposal ?: return false
+        if (task.eventId != null && TaskCalendar.exists(context, task.eventId)) return true
+        val (eventId, owned) = TaskCalendar.add(context, event, eventNotes(task, sourceLabel)) ?: return false
+        store.setEvent(id, eventId, owned)
+        return true
+    }
+
+    /** Deletes the event Stillbell added; an event that was already there is only unlinked. */
+    fun removeEvent(context: Context, id: Long) {
+        val store = TaskStore.get(context)
+        val task = store.byId(id) ?: return
+        val eventId = task.eventId ?: return
+        if (task.eventOwned) TaskCalendar.remove(context, eventId)
+        store.setEvent(id, null, false)
+    }
+
+    /** True when the task's event is in the calendar (checks, as the user may have deleted it). */
+    fun inCalendar(context: Context, task: Task): Boolean = task.eventId != null && TaskCalendar.exists(context, task.eventId)
+
+    private fun eventNotes(task: Task, sourceLabel: String): String = listOfNotNull(
+        task.notes.takeIf { it.isNotBlank() },
+        "Added by Stillbell" + if (sourceLabel.isNotBlank()) " from a $sourceLabel notification" else "",
+    ).joinToString("\n\n")
+
     private fun close(context: Context, id: Long, status: TaskStatus) {
         TaskStore.get(context).setStatus(id, status, System.currentTimeMillis())
         cancel(context, id)
@@ -156,10 +200,14 @@ object TaskActions {
             "done" -> done(context, id)
             "dismiss" -> dismiss(context, id)
             "snooze" -> if (!snooze(context, id)) store.byId(id)?.let { notify(context, it) }
+            "calendar" -> {
+                addEvent(context, id)
+                store.byId(id)?.let { notify(context, it, quiet = true) }
+            }
         }
     }
 
-    private fun notify(context: Context, task: Task) {
+    private fun notify(context: Context, task: Task, quiet: Boolean = false) {
         val manager = context.getSystemService(NotificationManager::class.java)
         if (!manager.areNotificationsEnabled()) return
         manager.createNotificationChannel(
@@ -183,9 +231,18 @@ object TaskActions {
             .setVisibility(Notification.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
             .setWhen(System.currentTimeMillis())
-            .addAction(action(context, task.id, "done", "Done"))
-        nextSnooze(task)?.let { builder.addAction(action(context, task.id, "snooze", "Snooze · ${it.label}")) }
-        builder.addAction(action(context, task.id, "dismiss", "Dismiss"))
+            .setOnlyAlertOnce(quiet)
+        // Android shows three buttons, so Dismiss gives way to the task's own actions; it stays
+        // in the app, as a left swipe.
+        val actions = buildList {
+            add(action(context, task.id, "done", "Done"))
+            if (task.assistantRequest.isNotEmpty()) add(askAction(context, task))
+            val event = task.eventProposal
+            if (event != null && !inCalendar(context, task)) add(calendarAction(context, task, event))
+            nextSnooze(task)?.let { add(action(context, task.id, "snooze", "Snooze · ${it.label}")) }
+            add(action(context, task.id, "dismiss", "Dismiss"))
+        }
+        actions.take(3).forEach(builder::addAction)
         if (open != null) {
             builder.setContentIntent(PendingIntent.getActivity(
                 context, task.id.toInt(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
@@ -198,6 +255,25 @@ object TaskActions {
         Notification.Action.Builder(
             Icon.createWithResource(context, R.drawable.ic_task_notification), label, pending(context, id, kind, 0)!!,
         ).build()
+
+    private fun askAction(context: Context, task: Task): Notification.Action {
+        val label = "Ask ${TasksModule.assistant(context).label}"
+        val intent = PendingIntent.getActivity(
+            context, task.id.toInt(), Assistant.handoffIntent(context, task.id),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_task_notification), label, intent).build()
+    }
+
+    /** With the permission the event is added in the background; without it the calendar app opens. */
+    private fun calendarAction(context: Context, task: Task, event: ProposedEvent): Notification.Action {
+        val intent = if (TaskCalendar.permitted(context)) pending(context, task.id, "calendar", 0)!!
+        else PendingIntent.getActivity(
+            context, task.id.toInt(), TaskCalendar.insertIntent(event, task.notes),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        return Notification.Action.Builder(Icon.createWithResource(context, R.drawable.ic_task_notification), "Add to calendar", intent).build()
+    }
 
     private fun cancelNotification(context: Context, id: Long) {
         context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_TAG, id.toInt())

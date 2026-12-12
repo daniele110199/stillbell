@@ -88,7 +88,10 @@ internal object TaskAgent {
                     draft == null -> unanswered += entry.id
                     draft.isTask -> {
                         val merge = store.merge(draft, entry.app, entry.key, System.currentTimeMillis())
-                        merge.taskId?.let { id -> store.byId(id)?.let { TaskActions.schedule(context, it) } }
+                        merge.taskId?.let { id ->
+                            if (draft.event != null) TaskActions.autoAddEvent(context, id, appLabel(context, entry.app))
+                            store.byId(id)?.let { TaskActions.schedule(context, it) }
+                        }
                         if (merge.outcome == "created") created++
                         TasksModule.report(entry, when (merge.outcome) {
                             "created" -> "Task created"

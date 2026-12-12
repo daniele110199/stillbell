@@ -14,6 +14,34 @@ import java.util.Locale
 /** A snooze time the model suggested, with its label in the notification's language. */
 data class SnoozeOption(val label: String, val at: Long)
 
+/**
+ * A calendar event the model found in a notification. [certain] is false when the date or time
+ * is a guess; such events are only offered, never added on their own.
+ */
+data class ProposedEvent(
+    val title: String,
+    val start: Long,
+    val end: Long?,
+    val allDay: Boolean,
+    val location: String,
+    val certain: Boolean,
+) {
+    fun encode(): String = JSONObject()
+        .put("title", title).put("start", start).put("end", end ?: JSONObject.NULL)
+        .put("all_day", allDay).put("location", location).put("certain", certain)
+        .toString()
+
+    companion object {
+        fun decode(json: String?): ProposedEvent? = if (json.isNullOrBlank()) null else runCatching {
+            val o = JSONObject(json)
+            ProposedEvent(
+                o.getString("title"), o.getLong("start"), if (o.isNull("end")) null else o.getLong("end"),
+                o.optBoolean("all_day"), o.optString("location"), o.optBoolean("certain"),
+            )
+        }.getOrNull()
+    }
+}
+
 /** What the model decided for one queued notification. */
 data class TaskDraft(
     val inboxId: Long,
@@ -29,6 +57,8 @@ data class TaskDraft(
     val snoozeAllowed: Boolean,
     val snoozeOptions: List<SnoozeOption>,
     val snoozeLatest: Long?,
+    val event: ProposedEvent?,
+    val assistantRequest: String,
 )
 
 /** A notification as the model sees it. */
@@ -64,7 +94,11 @@ internal object TaskPrompt {
 
         priority is high for money, health, travel or hard deadlines within 48 hours; low for nice-to-haves; normal otherwise. dedupe_key is a short stable slug for the real-world task (for example "ubs-card-bill-2026-12"), so the same task gets the same key next time.
 
-        For items with is_task=false, use empty strings, null times, normal priority, snooze.allowed=false and no options.
+        event: set create=true when the task is an appointment, meeting, reservation, trip or other moment the user must be somewhere or online at a set time, so it belongs in their calendar. Bills, deliveries and to-dos are not events. Set create=false when the notification comes from a calendar app or is a reminder of an event that is surely already in the user's calendar (for example a calendar invitation they accepted). title is short, in the notification's language, without words like "reminder". start and end are ISO 8601 with offset; end may be null when unknown. all_day=true for events with a date but no time. time_certain=true only when the notification states the date and time explicitly or unambiguously ("tomorrow at 15:00" counts); false when you had to guess. location is an address or place name, or an empty string.
+
+        assistant_request: the user also has an AI assistant (such as Claude or ChatGPT) connected to their Gmail, Google Calendar, Google Drive and GitHub. When that assistant could do useful work on the task, write the request the user would send it, ready to send: what happened (app, sender, date and the essential content of the notification) and what to do, for example "Draft a reply to Marco's email from today about Thursday's dinner, confirming 7 pm", "Find the invoice from Swisscom in Gmail and summarise what is due", or "Look at the failing GitHub Actions run in the stillbell repo and explain the error". Give search hints (sender, subject, repository) so the assistant can find the source. Ask for drafts, never for messages to be sent. Write it in the notification's language, at most 600 characters. Use an empty string when the assistant can't help, such as for appointments, deliveries or things only the user can do.
+
+        For items with is_task=false, use empty strings, null times, normal priority, snooze.allowed=false, no options and event.create=false.
     """.trimIndent()
 
     fun user(
@@ -103,6 +137,15 @@ internal object TaskPrompt {
             "options" to JSONObject().put("type", "array").put("items", option),
             "latest" to nullableTime,
         )
+        val event = obj(
+            "create" to JSONObject().put("type", "boolean"),
+            "title" to JSONObject().put("type", "string"),
+            "start" to nullableTime,
+            "end" to nullableTime,
+            "all_day" to JSONObject().put("type", "boolean"),
+            "time_certain" to JSONObject().put("type", "boolean"),
+            "location" to JSONObject().put("type", "string"),
+        )
         val item = obj(
             "inbox_id" to JSONObject().put("type", "integer"),
             "is_task" to JSONObject().put("type", "boolean"),
@@ -115,6 +158,8 @@ internal object TaskPrompt {
             "dedupe_key" to JSONObject().put("type", "string"),
             "updates_task_id" to JSONObject().put("type", JSONArray().put("integer").put("null")),
             "snooze" to snooze,
+            "event" to event,
+            "assistant_request" to JSONObject().put("type", "string"),
         )
         obj("items" to JSONObject().put("type", "array").put("items", item))
     }
@@ -150,9 +195,21 @@ internal object TaskPrompt {
                         SnoozeOption(option.optString("label").trim().take(40), at)
                     }.filterNotNull().sortedBy { it.at }.take(MAX_SNOOZE_OPTIONS),
                     snoozeLatest = time(snooze, "latest", zone),
+                    event = event(item.optJSONObject("event"), item.optString("title"), zone),
+                    assistantRequest = item.optString("assistant_request").trim().take(1200),
                 )
             }.getOrNull()
         }.filterNotNull()
+    }
+
+    private fun event(json: JSONObject?, fallbackTitle: String, zone: ZoneId): ProposedEvent? {
+        if (json == null || !json.optBoolean("create")) return null
+        val allDay = json.optBoolean("all_day")
+        val start = time(json, "start", zone) ?: return null
+        val end = time(json, "end", zone)?.takeIf { it > start }
+        val title = json.optString("title").trim().ifEmpty { fallbackTitle.trim() }.take(120)
+        if (title.isEmpty()) return null
+        return ProposedEvent(title, start, end, allDay, json.optString("location").trim().take(200), json.optBoolean("time_certain"))
     }
 
     private fun time(json: JSONObject, field: String, zone: ZoneId): Long? =

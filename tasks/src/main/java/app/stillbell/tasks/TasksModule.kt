@@ -26,6 +26,8 @@ object TasksModule {
     private const val KEY_ERROR = "last_error"
     private const val KEY_REJECTED = "key_rejected"
     private const val KEY_CREATED = "last_created"
+    private const val KEY_CALENDAR = "calendar_on"
+    private const val KEY_ASSISTANT = "assistant"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -67,12 +69,29 @@ object TasksModule {
             .also { if (it && pendingCount(context) > 0) TaskAgent.schedule(context, now = true) }
     }
 
-    /** Turns Tasks off: deletes the key and unsent notifications. Existing tasks stay. */
+    /** Turns Tasks off: deletes the key and unsent notifications. Existing tasks and choices stay. */
     fun deactivate(context: Context) {
         TaskAgent.cancel(context)
-        prefs(context).edit().clear().commit()
+        val prefs = prefs(context)
+        val calendar = prefs.getBoolean(KEY_CALENDAR, false)
+        val assistant = prefs.getString(KEY_ASSISTANT, null)
+        prefs.edit().clear().putBoolean(KEY_CALENDAR, calendar).putString(KEY_ASSISTANT, assistant).commit()
         KeyVault.delete()
         TaskStore.get(context).clearInbox()
+    }
+
+    /** Whether appointments the model is sure about go straight into the calendar. */
+    fun calendarOn(context: Context): Boolean = prefs(context).getBoolean(KEY_CALENDAR, false)
+
+    fun setCalendarOn(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_CALENDAR, on).apply()
+    }
+
+    /** Where "Ask" buttons send a task's request. */
+    fun assistant(context: Context): Assistant = Assistant.from(prefs(context).getString(KEY_ASSISTANT, null))
+
+    fun setAssistant(context: Context, assistant: Assistant) {
+        prefs(context).edit().putString(KEY_ASSISTANT, assistant.name).apply()
     }
 
     /** For the provider adapters in milestone 2. Never log or display the result. */

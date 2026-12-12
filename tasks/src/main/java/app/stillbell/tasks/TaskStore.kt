@@ -33,6 +33,14 @@ data class Task(
     val sourceApp: String,
     val snoozePlan: String,
     val closedAt: Long?,
+    /** What to ask the user's AI assistant about this task; empty when there's nothing to ask. */
+    val assistantRequest: String = "",
+    /** The calendar event the model found, whether or not it's been added. */
+    val eventProposal: ProposedEvent? = null,
+    /** The calendar event this task is linked to, once added (or found already there). */
+    val eventId: Long? = null,
+    /** True when Stillbell created [eventId], so it may move it; false for the user's own event. */
+    val eventOwned: Boolean = false,
 )
 
 /**
@@ -40,7 +48,7 @@ data class Task(
  * The full schema is created now; the agent loop (milestone 2) and the task lifecycle
  * (milestone 3) fill it.
  */
-class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 1) {
+class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context, "tasks.db", null, 2) {
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL("""CREATE TABLE task_inbox (
             id INTEGER PRIMARY KEY, key TEXT, app TEXT, title TEXT, body TEXT, conversation TEXT,
@@ -54,11 +62,22 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
             snooze_count INTEGER NOT NULL DEFAULT 0, dedupe_key TEXT, source_app TEXT, source_key TEXT,
             created INTEGER, updated INTEGER, closed_at INTEGER
         )""")
+        addActionColumns(db)
         db.execSQL("CREATE INDEX tasks_status ON tasks(status)")
         db.execSQL("CREATE INDEX tasks_dedupe ON tasks(dedupe_key)")
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) addActionColumns(db)
+    }
+
+    /** Version 2: the assistant request and the calendar event. */
+    private fun addActionColumns(db: SQLiteDatabase) {
+        db.execSQL("ALTER TABLE tasks ADD COLUMN assistant_request TEXT")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN event_proposal TEXT")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN event_id INTEGER")
+        db.execSQL("ALTER TABLE tasks ADD COLUMN event_owned INTEGER NOT NULL DEFAULT 0")
+    }
 
     fun enqueue(entry: InboxEntry): Long = writableDatabase.insertOrThrow("task_inbox", null, ContentValues().apply {
         put("key", entry.key)
@@ -86,7 +105,7 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
     }
 
     private val columns = "id, title, notes, language, deadline, remind_at, priority, status, snoozed_until, " +
-        "snooze_count, source_app, snooze_plan, closed_at"
+        "snooze_count, source_app, snooze_plan, closed_at, assistant_request, event_proposal, event_id, event_owned"
 
     private fun select(where: String, args: Array<String>? = null, order: String = "id"): List<Task> =
         readableDatabase.rawQuery("SELECT $columns FROM tasks WHERE $where ORDER BY $order", args).use { cursor ->
@@ -105,6 +124,10 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
                     sourceApp = cursor.getString(10).orEmpty(),
                     snoozePlan = cursor.getString(11).orEmpty(),
                     closedAt = if (cursor.isNull(12)) null else cursor.getLong(12),
+                    assistantRequest = cursor.getString(13).orEmpty(),
+                    eventProposal = ProposedEvent.decode(cursor.getString(14)),
+                    eventId = if (cursor.isNull(15)) null else cursor.getLong(15),
+                    eventOwned = cursor.getInt(16) != 0,
                 ))
             }
         }
@@ -220,6 +243,9 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
             put("snooze_plan", TaskPrompt.encodePlan(draft))
             put("dedupe_key", draft.dedupeKey)
             put("updated", now)
+            // An update without these keeps what the task had.
+            if (draft.assistantRequest.isNotEmpty()) put("assistant_request", draft.assistantRequest)
+            draft.event?.let { put("event_proposal", it.encode()) }
         }
         return if (existing != null) {
             db.update("tasks", values, "id = ?", arrayOf(existing.toString()))
@@ -231,6 +257,13 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
             values.put("created", now)
             Merge("created", db.insertOrThrow("tasks", null, values))
         }
+    }
+
+    /** Links [id] to a calendar event, or unlinks it when [eventId] is null. */
+    fun setEvent(id: Long, eventId: Long?, owned: Boolean) {
+        writableDatabase.execSQL(
+            "UPDATE tasks SET event_id = ?, event_owned = ? WHERE id = ?", arrayOf<Any?>(eventId, if (owned) 1 else 0, id),
+        )
     }
 
     private fun openTaskExists(id: Long): Boolean = readableDatabase.rawQuery(

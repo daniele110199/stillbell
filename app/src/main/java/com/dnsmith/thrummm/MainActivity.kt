@@ -38,7 +38,9 @@ import android.widget.Toast
 import app.stillbell.tasks.Provider
 import app.stillbell.tasks.ProviderException
 import app.stillbell.tasks.Task
+import app.stillbell.tasks.Assistant
 import app.stillbell.tasks.TaskActions
+import app.stillbell.tasks.TaskCalendar
 import app.stillbell.tasks.TaskStatus
 import app.stillbell.tasks.TasksModule
 import java.text.DateFormat
@@ -1228,6 +1230,39 @@ class MainActivity : Activity() {
                 TasksModule.sendNow(this@MainActivity)
                 Toast.makeText(this@MainActivity, "Sending when the network is available", Toast.LENGTH_SHORT).show()
             })
+            content.gap(8)
+            val calendarOn = TaskCalendar.enabled(this@MainActivity)
+            content.addView(switchCard(
+                "Add events to calendar",
+                if (calendarOn) "Appointments with a clear date and time go straight into your calendar"
+                else "Appointments with a clear date and time go into your calendar. Asks for calendar access.",
+                "calendar", Tone.mint, Tone.green, calendarOn,
+            ) { on ->
+                if (!on) {
+                    TasksModule.setCalendarOn(this@MainActivity, false)
+                    show(scroll.scrollY)
+                } else if (TaskCalendar.permitted(this@MainActivity)) {
+                    TasksModule.setCalendarOn(this@MainActivity, true)
+                    show(scroll.scrollY)
+                } else requestPermissions(TaskCalendar.PERMISSIONS, CALENDAR_REQUEST)
+            })
+            content.gap(8)
+            val assistant = TasksModule.assistant(this@MainActivity)
+            content.addView(option(
+                "Ask ${assistant.label}",
+                "Tasks with work for an assistant get a button that opens ${assistant.label} with the request ready. Tap to change.",
+                "spark", Tone.lavender, Tone.violet,
+            ) {
+                val all = Assistant.entries
+                AlertDialog.Builder(this@MainActivity).setTitle("Hand requests to")
+                    .setSingleChoiceItems(all.map { it.label }.toTypedArray(), all.indexOf(assistant)) { dialog, which ->
+                        TasksModule.setAssistant(this@MainActivity, all[which])
+                        dialog.dismiss()
+                        show(scroll.scrollY)
+                    }
+                    .setNegativeButton("Cancel", null)
+                    .show()
+            })
             content.gap(21)
             if (!manager.areNotificationsEnabled()) {
                 content.gap(8)
@@ -1428,6 +1463,7 @@ class MainActivity : Activity() {
                 else -> null
             },
             task.deadline?.let { "Due ${moment(it)}" },
+            "In calendar".takeIf { task.eventId != null },
             task.sourceApp.takeIf { it.isNotEmpty() }?.let(::appLabel),
         ).joinToString(" · ")
         val high = task.priority == "high" && !closed
@@ -1583,12 +1619,28 @@ class MainActivity : Activity() {
             add("Reopen") { TaskActions.reopen(this, task.id) }
         }
         if (task.status != TaskStatus.DONE) add("Dismiss") { closeTask(task, done = false) }
+        if (task.assistantRequest.isNotEmpty()) {
+            add("Ask ${TasksModule.assistant(this).label}") { startActivity(Assistant.handoffIntent(this, task.id)) }
+        }
+        val event = task.eventProposal
+        val eventId = task.eventId?.takeIf { TaskActions.inCalendar(this, task) }
+        if (eventId != null) {
+            add("Open in calendar") { runCatching { startActivity(TaskCalendar.viewIntent(eventId)) } }
+            if (task.eventOwned) add("Remove from calendar") { TaskActions.removeEvent(this, task.id) }
+        } else if (event != null) {
+            add("Add to calendar") {
+                val added = TaskCalendar.permitted(this) && TaskActions.addEvent(this, task.id, appLabel(task.sourceApp))
+                if (!added) runCatching { startActivity(TaskCalendar.insertIntent(event, task.notes)) }
+            }
+        }
         val source = task.sourceApp.takeIf { it.isNotEmpty() }?.let { packageManager.getLaunchIntentForPackage(it) }
         if (source != null) add("Open ${appLabel(task.sourceApp)}") { startActivity(source) }
         val message = listOfNotNull(
             task.notes.takeIf { it.isNotBlank() },
             task.deadline?.let { "Due ${moment(it)}" },
             task.remindAt?.let { "Reminder ${moment(it)}" },
+            event?.let { "Event: ${it.title}, ${moment(it.start)}" + if (it.certain) "" else " (time is a guess)" },
+            task.assistantRequest.takeIf { it.isNotEmpty() }?.let { "\nRequest for ${TasksModule.assistant(this).label}:\n$it" },
             "Snoozed ${task.snoozeCount} of ${TaskActions.MAX_SNOOZES} times".takeIf { task.snoozeCount > 0 },
         ).joinToString("\n")
         val dialog = AlertDialog.Builder(this).setTitle(task.title)
@@ -1658,10 +1710,17 @@ class MainActivity : Activity() {
             getPreferences(Context.MODE_PRIVATE).edit().putBoolean("reminder_prompt_shown", true).apply()
             show(scroll.scrollY)
         }
+        if (requestCode == CALENDAR_REQUEST) {
+            val granted = TaskCalendar.permitted(this)
+            TasksModule.setCalendarOn(this, granted)
+            if (!granted) Toast.makeText(this, "Calendar access is off. Allow it in Settings › Apps › Stillbell.", Toast.LENGTH_LONG).show()
+            show(scroll.scrollY)
+        }
     }
 
     private companion object {
         const val UNDO_MS = 5000L
+        const val CALENDAR_REQUEST = 2
         const val SWIPE_THRESHOLD = .35f
     }
 }
