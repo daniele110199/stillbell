@@ -7,7 +7,7 @@ package app.stillbell.tasks
  */
 enum class Provider(val label: String, val defaultModel: String, val keyHint: String) {
     ANTHROPIC("Anthropic", "claude-haiku-5-5", "sk-ant-…"),
-    OPENAI("OpenAI", "", "sk-…"),
+    OPENAI("OpenAI", "gpt-6-luna", "sk-…"),
     GOOGLE("Google", "gemini-3.5-flash-lite", "AIza…");
 
     companion object {
