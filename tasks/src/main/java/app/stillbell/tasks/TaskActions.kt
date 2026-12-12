@@ -86,6 +86,13 @@ object TaskActions {
         store.byId(id)?.let { schedule(context, it) }
     }
 
+    /** Undo for a swipe or menu action: puts the task back exactly as it was, alarms included. */
+    fun restore(context: Context, before: Task) {
+        val store = TaskStore.get(context)
+        store.setStatus(before.id, before.status, System.currentTimeMillis(), snoozedUntil = before.snoozedUntil)
+        store.byId(before.id)?.let { schedule(context, it) }
+    }
+
     private fun close(context: Context, id: Long, status: TaskStatus) {
         TaskStore.get(context).setStatus(id, status, System.currentTimeMillis())
         cancel(context, id)

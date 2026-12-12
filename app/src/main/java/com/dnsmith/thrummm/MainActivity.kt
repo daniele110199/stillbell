@@ -17,7 +17,11 @@ import android.os.Bundle
 import android.provider.Settings
 import android.text.InputType
 import android.text.TextUtils
+import android.annotation.SuppressLint
 import android.view.Gravity
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
+import android.view.ViewConfiguration
 import android.view.View
 import android.view.WindowInsets
 import android.view.WindowManager
@@ -90,6 +94,14 @@ class MainActivity : Activity() {
     }
 
     private var tasksSignature = ""
+    // The undo bar shown for a few seconds after a task is completed or dismissed.
+    private var undoLabel = ""
+    private var undoAction: (() -> Unit)? = null
+    private var undoUntil = 0L
+    private val clearUndo = Runnable {
+        undoAction = null
+        if (page == Page.TASKS && draft == null) show(scroll.scrollY)
+    }
     private val refreshTasks = object : Runnable {
         override fun run() {
             if (signatureOfTasks() != tasksSignature) show(scroll.scrollY)
@@ -188,6 +200,7 @@ class MainActivity : Activity() {
         if (::root.isInitialized) {
             root.removeCallbacks(refreshHistory)
             root.removeCallbacks(refreshTasks)
+            root.removeCallbacks(clearUndo)
         }
         historyPanel = null
         root = column().apply {
@@ -238,6 +251,7 @@ class MainActivity : Activity() {
                     Page.HISTORY -> showHistory()
                     Page.SETTINGS -> showSettings()
                 }
+                if (page == Page.TASKS) undoBar()
                 nav()
             }
         }
@@ -1230,7 +1244,7 @@ class MainActivity : Activity() {
                 content.addView(section(title))
                 content.gap(9)
                 group.forEach { task ->
-                    content.addView(taskCard(task))
+                    content.addView(if (task.status == TaskStatus.DONE) taskCard(task) else swipeable(task, taskCard(task)))
                     content.gap(8)
                 }
             }
@@ -1428,16 +1442,147 @@ class MainActivity : Activity() {
         }
     }
 
+    /** Completes or dismisses a task and offers Undo for a few seconds. */
+    private fun closeTask(task: Task, done: Boolean) {
+        if (done) TaskActions.done(this, task.id) else TaskActions.dismiss(this, task.id)
+        undoLabel = if (done) "Done: ${task.title}" else "Dismissed: ${task.title}"
+        undoAction = { TaskActions.restore(this, task) }
+        undoUntil = System.currentTimeMillis() + UNDO_MS
+        show(scroll.scrollY)
+    }
+
+    private fun undoBar() = with(ui) {
+        val action = undoAction ?: return@with
+        val left = undoUntil - System.currentTimeMillis()
+        if (left <= 0) {
+            undoAction = null
+            return@with
+        }
+        root.addView(divider())
+        root.addView(row().apply {
+            setBackgroundColor(Tone.white)
+            setPadding(dp(22), dp(6), dp(14), dp(6))
+            weight(text(undoLabel, 13, Tone.ink).apply {
+                maxLines = 1
+                ellipsize = TextUtils.TruncateAt.END
+            })
+            gap(8)
+            addView(button("Undo") {
+                undoAction = null
+                action()
+                show(scroll.scrollY)
+            })
+        }, LinearLayout.LayoutParams(-1, -2))
+        root.postDelayed(clearUndo, left)
+    }
+
+    /**
+     * Wraps a task card so it can be swiped: right for Done, left for Dismiss. Past 35% of the
+     * card's width the action is armed (with a haptic tick); letting go before that springs back.
+     * Taps still open the task's menu, and the ScrollView keeps vertical scrolling.
+     */
+    @SuppressLint("ClickableViewAccessibility")
+    private fun swipeable(task: Task, card: View): View = with(ui) {
+        val doneSide = row().apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.START
+            setPadding(dp(22), 0, dp(22), 0)
+            addView(glyph("check", Tone.green), LinearLayout.LayoutParams(dp(20), dp(20)))
+            gap(8)
+            addView(text("Done", 14, Tone.green, true))
+        }
+        val dismissSide = row().apply {
+            gravity = Gravity.CENTER_VERTICAL or Gravity.END
+            setPadding(dp(22), 0, dp(22), 0)
+            addView(text("Dismiss", 14, Tone.rose, true))
+            gap(8)
+            addView(glyph("close", Tone.rose), LinearLayout.LayoutParams(dp(20), dp(20)))
+        }
+        val back = FrameLayout(this@MainActivity).apply {
+            visibility = View.INVISIBLE
+            addView(doneSide, FrameLayout.LayoutParams(-1, -1))
+            addView(dismissSide, FrameLayout.LayoutParams(-1, -1))
+        }
+        val frame = FrameLayout(this@MainActivity).apply {
+            addView(back, FrameLayout.LayoutParams(-1, -1))
+            addView(card, FrameLayout.LayoutParams(-1, -2))
+        }
+        val slop = ViewConfiguration.get(this@MainActivity).scaledTouchSlop
+        var startX = 0f
+        var startY = 0f
+        var dragging = false
+        var armed = false
+        fun springBack() {
+            card.animate().translationX(0f).setDuration(180).withEndAction { back.visibility = View.INVISIBLE }.start()
+        }
+        card.setOnTouchListener { view, event ->
+            val dx = event.rawX - startX
+            when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN -> {
+                    startX = event.rawX
+                    startY = event.rawY
+                    dragging = false
+                    armed = false
+                    false
+                }
+                MotionEvent.ACTION_MOVE -> {
+                    val dy = event.rawY - startY
+                    if (!dragging && kotlin.math.abs(dx) > slop && kotlin.math.abs(dx) > kotlin.math.abs(dy) * 1.5f) {
+                        dragging = true
+                        view.parent.requestDisallowInterceptTouchEvent(true)
+                        // Stop the pending tap and the ripple.
+                        val cancel = MotionEvent.obtain(event).apply { action = MotionEvent.ACTION_CANCEL }
+                        view.onTouchEvent(cancel)
+                        cancel.recycle()
+                    }
+                    if (dragging) {
+                        view.translationX = dx
+                        back.visibility = View.VISIBLE
+                        val right = dx > 0
+                        back.background = shape(if (right) Tone.mint else Tone.pink, 22)
+                        doneSide.visibility = if (right) View.VISIBLE else View.INVISIBLE
+                        dismissSide.visibility = if (right) View.INVISIBLE else View.VISIBLE
+                        val over = kotlin.math.abs(dx) > view.width * SWIPE_THRESHOLD
+                        if (over != armed) {
+                            armed = over
+                            if (over) view.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+                        }
+                        (if (right) doneSide else dismissSide).alpha = if (over) 1f else .55f
+                    }
+                    dragging
+                }
+                MotionEvent.ACTION_UP -> {
+                    if (!dragging) return@setOnTouchListener false
+                    dragging = false
+                    if (armed) {
+                        val done = dx > 0
+                        view.animate().translationX(if (done) view.width.toFloat() else -view.width.toFloat())
+                            .setDuration(160).withEndAction { closeTask(task, done) }.start()
+                    } else springBack()
+                    true
+                }
+                MotionEvent.ACTION_CANCEL -> {
+                    if (dragging) {
+                        dragging = false
+                        springBack()
+                    }
+                    false
+                }
+                else -> dragging
+            }
+        }
+        frame
+    }
+
     private fun taskMenu(task: Task) {
         val actions = ArrayList<Pair<String, () -> Unit>>()
         fun add(label: String, run: () -> Unit) { actions += label to run }
         if (task.status == TaskStatus.OPEN || task.status == TaskStatus.SNOOZED) {
-            add("Done") { TaskActions.done(this, task.id) }
+            add("Done") { closeTask(task, done = true) }
             TaskActions.nextSnooze(task)?.let { next -> add("Snooze · ${next.label}") { TaskActions.snooze(this, task.id) } }
         } else {
             add("Reopen") { TaskActions.reopen(this, task.id) }
         }
-        if (task.status != TaskStatus.DONE) add("Dismiss") { TaskActions.dismiss(this, task.id) }
+        if (task.status != TaskStatus.DONE) add("Dismiss") { closeTask(task, done = false) }
         val source = task.sourceApp.takeIf { it.isNotEmpty() }?.let { packageManager.getLaunchIntentForPackage(it) }
         if (source != null) add("Open ${appLabel(task.sourceApp)}") { startActivity(source) }
         val message = listOfNotNull(
@@ -1513,5 +1658,10 @@ class MainActivity : Activity() {
             getPreferences(Context.MODE_PRIVATE).edit().putBoolean("reminder_prompt_shown", true).apply()
             show(scroll.scrollY)
         }
+    }
+
+    private companion object {
+        const val UNDO_MS = 5000L
+        const val SWIPE_THRESHOLD = .35f
     }
 }
