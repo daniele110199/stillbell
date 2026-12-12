@@ -14,3 +14,4 @@ dependencyResolutionManagement {
 }
 rootProject.name = "stillbell"
 include(":app")
+include(":tasks")

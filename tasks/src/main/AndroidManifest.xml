@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Milestone 1 makes no network calls. The INTERNET permission, the sync job and the reminder
+     receivers are added here in later milestones, so they reach the app through manifest merging. -->
+<manifest />

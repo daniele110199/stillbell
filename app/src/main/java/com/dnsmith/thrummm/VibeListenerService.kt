@@ -15,6 +15,7 @@ import android.telephony.TelephonyManager
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.util.Log
+import app.stillbell.tasks.TasksModule
 import java.time.LocalTime
 
 class VibeListenerService : NotificationListenerService() {
@@ -66,7 +67,7 @@ class VibeListenerService : NotificationListenerService() {
             note.fullScreenIntent != null
         val rule = if (settings.paused || protected) null else settings.rules
             .firstOrNull { it.matches(sbn.packageName, title, body, LocalTime.now()) }
-        val outcome = if (rule != null) applyRule(rule, sbn, title, now) else {
+        val outcome = if (rule != null) applyRule(rule, sbn, title, body, now) else {
             if (!settings.paused && !protected) legacyVibration(sbn)
             "Received"
         }
@@ -87,10 +88,16 @@ class VibeListenerService : NotificationListenerService() {
         if (settings.historyEnabled) history.record(LogEntry(sbn.packageName, title, body, now, outcome))
     }
 
-    private fun applyRule(rule: Rule, sbn: StatusBarNotification, title: String, now: Long): String {
+    private fun applyRule(rule: Rule, sbn: StatusBarNotification, title: String, body: String, now: Long): String {
         val length = rule.minutes.coerceAtLeast(1) * 60_000L
         return when (rule.effect) {
             Effect.KEEP -> "Kept"
+            // The original notification always stays in the shade; Tasks only takes a copy.
+            Effect.TASK -> {
+                val thread = sbn.notification.shortcutId ?: title
+                if (TasksModule.enqueue(this, sbn.key, sbn.packageName, title, body, thread, now)) "Queued for task"
+                else "Kept"
+            }
             Effect.DISMISS -> {
                 cancelNotification(sbn.key)
                 "Dismissed"

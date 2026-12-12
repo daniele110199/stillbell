@@ -43,6 +43,7 @@ internal fun Effect.colors(): Pair<Int, Int> = when (this) {
     Effect.REMIND -> Tone.mint to Tone.green
     Effect.VIBRATE -> Tone.lavender to Tone.violet
     Effect.KEEP -> Tone.mint to Tone.green
+    Effect.TASK -> Tone.blue to Tone.navy
 }
 
 internal class StillUi(private val activity: Activity) {

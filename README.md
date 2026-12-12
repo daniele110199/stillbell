@@ -39,6 +39,12 @@ Stillbell checks rules from top to bottom and runs the first enabled match. Text
 - **History** shows recent notifications and their rule outcomes. Search the list and tap an entry to create a rule for its app.
 - **Settings** includes a global pause, history controls, and Thrummm’s per-app vibration patterns and incoming-call vibration loop.
 
+### Tasks (in development)
+
+The **Tasks** tab turns notifications into a to-do list using an AI provider you choose: Anthropic, OpenAI or Google. Tasks is off until you pick a provider, paste your own API key and tap **Turn on Tasks**. The key is encrypted on the phone with Android Keystore. Then add a rule with the **Make task** action. Matching notifications stay in the shade, and Stillbell queues a copy for the agent.
+
+This build only queues notifications. Sending them to the provider, reminders and snoozing come in the next updates, so this version still makes no network connections.
+
 ### How Android handles alerts
 
 Stillbell acts after Android posts a notification, so the source app’s sound or vibration may already have started. Android controls when snoozed and batched notifications return. Stillbell leaves calls, alarms, and ongoing notifications out of its rules. Android can delay reminders, and reboot clears scheduled reminders.

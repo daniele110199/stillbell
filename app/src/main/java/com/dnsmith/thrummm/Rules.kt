@@ -14,7 +14,8 @@ enum class Effect(val label: String, val detail: String, val icon: String, val d
     BATCH("Batch", "Bring notifications back together", "stack", 60),
     REMIND("Remind", "Remind if it’s still in your shade", "bell", 30),
     VIBRATE("Vibrate", "Play a vibration pattern", "vibrate"),
-    KEEP("Keep", "Leave it alone and skip rules below", "check");
+    KEEP("Keep", "Leave it alone and skip rules below", "check"),
+    TASK("Make task", "Turn it into a to-do with your AI provider", "check");
 
     val durations: List<Int>
         get() = when (this) {

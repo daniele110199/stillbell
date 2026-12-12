@@ -31,6 +31,10 @@ import android.widget.ScrollView
 import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
+import app.stillbell.tasks.Provider
+import app.stillbell.tasks.Task
+import app.stillbell.tasks.TaskStatus
+import app.stillbell.tasks.TasksModule
 import java.text.DateFormat
 import java.util.Calendar
 import java.util.Date
@@ -39,7 +43,7 @@ import org.json.JSONArray
 
 class MainActivity : Activity() {
     private enum class Page(val title: String, val icon: String) {
-        RULES("Rules", "rules"), HISTORY("History", "history"), SETTINGS("Settings", "settings")
+        RULES("Rules", "rules"), TASKS("Tasks", "check"), HISTORY("History", "history"), SETTINGS("Settings", "settings")
     }
 
     private val ui by lazy { StillUi(this) }
@@ -63,6 +67,10 @@ class MainActivity : Activity() {
     private var historyPanel: LinearLayout? = null
     private var entries = emptyList<LogEntry>()
     private var visible = false
+    // Tasks setup form. The key is deliberately not saved in instance state.
+    private var tasksProvider: Provider? = null
+    private var tasksModel = ""
+    private var tasksKey = ""
     private lateinit var root: LinearLayout
     private lateinit var scroll: ScrollView
     private lateinit var content: LinearLayout
@@ -196,6 +204,7 @@ class MainActivity : Activity() {
             else -> {
                 when (page) {
                     Page.RULES -> showRules()
+                    Page.TASKS -> showTasks()
                     Page.HISTORY -> showHistory()
                     Page.SETTINGS -> showSettings()
                 }
@@ -577,6 +586,16 @@ class MainActivity : Activity() {
                 openSourceAlertSettings(rule.apps)
             })
         }
+        if (action == Effect.TASK) {
+            content.gap(8)
+            val on = TasksModule.isActive(this@MainActivity)
+            content.addView(infoCard(
+                if (on) "The original notification stays" else "Tasks is off",
+                if (on) "Stillbell queues a copy for your AI provider and leaves the notification in the shade."
+                else "Matching notifications are kept as they are until you turn on Tasks in the Tasks tab.",
+                "bell", if (on) Tone.mint else Tone.peach, if (on) Tone.green else Tone.brown,
+            ))
+        }
         if (action == Effect.REMIND && !manager.areNotificationsEnabled()) {
             content.gap(8)
             content.addView(option("Allow reminder notifications", null, "bell", Tone.peach, Tone.brown, ::requestReminderAccess))
@@ -629,7 +648,15 @@ class MainActivity : Activity() {
             addView(list)
         }
         val dialog = AlertDialog.Builder(this@MainActivity).setTitle("Choose an action").setView(body).create()
+        val tasksOn = TasksModule.isActive(this@MainActivity)
         Effect.entries.forEach { effect ->
+            if (effect == Effect.TASK && !tasksOn) {
+                list.addView(option(effect.label, "Turn on Tasks in the Tasks tab first", effect.icon, Tone.line, Tone.secondary) {
+                    Toast.makeText(this@MainActivity, "Turn on Tasks in the Tasks tab first", Toast.LENGTH_SHORT).show()
+                }.apply { alpha = .6f })
+                list.gap(6)
+                return@forEach
+            }
             val (fill, tint) = effect.colors()
             list.addView(option(effect.label, effect.detail, effect.icon, fill, tint) {
                 dialog.dismiss()
@@ -1122,6 +1149,150 @@ class MainActivity : Activity() {
                     Toast.makeText(this@MainActivity, "History cleared", Toast.LENGTH_SHORT).show()
                 }.show()
         })
+    }
+
+    private fun showTasks(): Unit = with(ui) {
+        content.addView(heading("Tasks"))
+        content.gap(18)
+        val setup = TasksModule.setup(this@MainActivity)
+        if (setup == null) showTasksSetup() else {
+            content.addView(infoCard(
+                "Tasks is on", "${setup.provider.label} · ${setup.model}", "check", Tone.mint, Tone.green,
+            ))
+            content.gap(8)
+            val waiting = TasksModule.pendingCount(this@MainActivity)
+            content.addView(infoCard(
+                "Waiting for the agent",
+                when (waiting) {
+                    0 -> "Notifications matched by a Make task rule queue here until the agent turns them into tasks."
+                    1 -> "1 notification queued. The agent step arrives in the next update."
+                    else -> "$waiting notifications queued. The agent step arrives in the next update."
+                },
+                "stack", Tone.blue, Tone.navy,
+            ))
+            content.gap(21)
+            content.addView(section("To do"))
+            content.gap(9)
+            val tasks = TasksModule.tasks(this@MainActivity)
+            if (tasks.isEmpty()) content.addView(emptyCard("No tasks yet. Add a Make task rule in Rules.", "check"))
+            else tasks.forEach { task ->
+                content.addView(taskCard(task))
+                content.gap(8)
+            }
+            content.gap(21)
+            content.addView(option("Turn off Tasks", "Deletes your API key. Your tasks stay.", "close", Tone.pink, Tone.rose) {
+                AlertDialog.Builder(this@MainActivity).setTitle("Turn off Tasks?")
+                    .setMessage("Your API key and any notifications still waiting are deleted from this phone. Your tasks stay.")
+                    .setNegativeButton("Cancel", null)
+                    .setPositiveButton("Turn off") { _, _ ->
+                        TasksModule.deactivate(this@MainActivity)
+                        show()
+                    }.show()
+            })
+        }
+    }
+
+    private fun showTasksSetup() {
+        with(ui) { tasksSetupForm() }
+    }
+
+    private fun StillUi.tasksSetupForm() {
+        content.addView(infoCard(
+            "Turn notifications into a to-do list",
+            "Notifications matched by a Make task rule are sent to the AI provider you choose, which turns " +
+                "them into tasks with reminders. Nothing leaves your phone until you turn this on.",
+            "check", Tone.lavender, Tone.violet,
+        ))
+        content.gap(21)
+        content.addView(section("Provider"))
+        content.gap(9)
+        content.addView(row().apply {
+            Provider.entries.forEach { provider ->
+                addView(chip(provider.label, tasksProvider == provider) {
+                    val previous = tasksProvider
+                    tasksProvider = provider
+                    if (tasksModel.isBlank() || tasksModel == previous?.defaultModel) tasksModel = provider.defaultModel
+                    show(scroll.scrollY)
+                })
+                gap(8)
+            }
+        })
+        val provider = tasksProvider ?: return
+        content.gap(21)
+        content.addView(section("API key"))
+        content.gap(9)
+        content.addView(panel().apply {
+            padding(this, 16, 6)
+            addView(input(tasksKey, provider.keyHint).apply {
+                contentDescription = "${provider.label} API key"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
+                watching { tasksKey = it }
+            })
+        })
+        content.gap(21)
+        content.addView(section("Model"))
+        content.gap(9)
+        content.addView(panel().apply {
+            padding(this, 16, 6)
+            addView(input(tasksModel, if (provider.defaultModel.isEmpty()) "Model name" else provider.defaultModel).apply {
+                contentDescription = "Model"
+                inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+                watching { tasksModel = it }
+            })
+        })
+        content.gap(8)
+        content.addView(text(
+            "Your key is encrypted on this phone with Android Keystore and is only ever sent to ${provider.label}. " +
+                "Testing the key and listing models come in the next update.",
+            12, Tone.secondary,
+        ))
+        content.gap(18)
+        content.addView(button("Turn on Tasks", "check", primary = true) {
+            val problem = TasksModule.validate(tasksProvider, tasksModel, tasksKey)
+            if (problem != null) {
+                Toast.makeText(this@MainActivity, problem, Toast.LENGTH_SHORT).show()
+                return@button
+            }
+            hideKeyboard()
+            if (TasksModule.activate(this@MainActivity, provider, tasksModel, tasksKey)) {
+                tasksKey = ""
+                tasksProvider = null
+                tasksModel = ""
+                show()
+            } else Toast.makeText(this@MainActivity, "Couldn't save the key", Toast.LENGTH_SHORT).show()
+        }, LinearLayout.LayoutParams(-1, -2))
+    }
+
+    private fun taskCard(task: Task) = with(ui) {
+        val passed = task.status == TaskStatus.PASSED
+        val deadline = task.deadline?.let { "${date.format(Date(it))} · ${clock.format(Date(it))}" }
+        val detail = listOfNotNull(
+            if (passed) "Passed" else if (task.status == TaskStatus.SNOOZED) "Snoozed" else null,
+            deadline,
+            task.sourceApp.takeIf { it.isNotEmpty() }?.let(::appLabel),
+        ).joinToString(" · ")
+        infoCard(
+            task.title, detail, "check",
+            if (task.priority == "high" && !passed) Tone.pink else Tone.lavender,
+            if (task.priority == "high" && !passed) Tone.rose else Tone.violet,
+        ).apply { if (passed) alpha = .6f }
+    }
+
+    private fun infoCard(title: String, detail: String, icon: String, fill: Int, tint: Int) = with(ui) {
+        panel().apply {
+            addView(row().apply {
+                padding(this, 13, 11)
+                addView(tile(icon, fill, tint))
+                gap(12)
+                weight(column().apply {
+                    addView(text(title, 15, bold = true))
+                    if (detail.isNotBlank()) {
+                        gap(4)
+                        addView(text(detail, 12, Tone.secondary))
+                    }
+                })
+            })
+        }
     }
 
     private fun switchCard(
