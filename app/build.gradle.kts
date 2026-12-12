@@ -37,6 +37,12 @@ android {
     }
 
     buildTypes {
+        // Test builds (including the ones GitHub Actions makes) install next to the real app
+        // instead of clashing with its signature, and keep their own rules and tasks.
+        debug {
+            applicationIdSuffix = ".debug"
+            versionNameSuffix = "-debug"
+        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
