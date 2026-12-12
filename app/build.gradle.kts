@@ -26,6 +26,15 @@ android {
     }
 
     signingConfigs {
+        // Debug builds, including the ones GitHub Actions makes, share one checked-in test key, so
+        // each new test build installs over the previous one and keeps its data. It's only a
+        // debug key; release builds use keystore.properties.
+        getByName("debug") {
+            storeFile = rootProject.file("keys/debug.keystore")
+            storePassword = "android"
+            keyAlias = "androiddebugkey"
+            keyPassword = "android"
+        }
         if (keystoreProps.isNotEmpty()) {
             create("release") {
                 storeFile = rootProject.file(keystoreProps.getProperty("storeFile"))
@@ -37,12 +46,6 @@ android {
     }
 
     buildTypes {
-        // Test builds (including the ones GitHub Actions makes) install next to the real app
-        // instead of clashing with its signature, and keep their own rules and tasks.
-        debug {
-            applicationIdSuffix = ".debug"
-            versionNameSuffix = "-debug"
-        }
         release {
             isMinifyEnabled = true
             isShrinkResources = true

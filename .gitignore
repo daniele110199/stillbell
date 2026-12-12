@@ -7,3 +7,6 @@ local.properties
 keystore.properties
 *.jks
 *.keystore
+
+# Shared debug signing key (not secret) so test builds update in place.
+!keys/debug.keystore
