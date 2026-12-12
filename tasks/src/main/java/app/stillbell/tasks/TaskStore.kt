@@ -108,6 +108,82 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
         }
     }
 
+    fun markInbox(ids: Collection<Long>, state: String) {
+        if (ids.isEmpty()) return
+        writableDatabase.execSQL(
+            "UPDATE task_inbox SET state = ? WHERE id IN (${ids.joinToString(",")})", arrayOf(state),
+        )
+        purgeInbox()
+    }
+
+    /** Counts a failed attempt; after [MAX_ATTEMPTS] the notification is given up on. */
+    fun failInbox(ids: Collection<Long>) {
+        if (ids.isEmpty()) return
+        writableDatabase.execSQL("UPDATE task_inbox SET attempts = attempts + 1 WHERE id IN (${ids.joinToString(",")})")
+        writableDatabase.execSQL("UPDATE task_inbox SET state = 'failed' WHERE attempts >= $MAX_ATTEMPTS AND state = 'pending'")
+    }
+
+    private fun purgeInbox() {
+        val dayAgo = System.currentTimeMillis() - 86_400_000L
+        writableDatabase.delete("task_inbox", "state != 'pending' AND time < ?", arrayOf(dayAgo.toString()))
+    }
+
+    internal fun openForPrompt(): List<PromptTask> = readableDatabase.rawQuery(
+        "SELECT id, title, dedupe_key, deadline FROM tasks WHERE status IN ('OPEN', 'SNOOZED') ORDER BY updated DESC LIMIT 30",
+        null,
+    ).use { cursor ->
+        buildList {
+            while (cursor.moveToNext()) add(PromptTask(
+                cursor.getLong(0), cursor.getString(1), cursor.getString(2).orEmpty(),
+                if (cursor.isNull(3)) null else cursor.getLong(3),
+            ))
+        }
+    }
+
+    /** Dedupe keys of tasks dismissed in the last 30 days, so the agent won't create them again. */
+    fun dismissedKeys(now: Long): List<String> = readableDatabase.rawQuery(
+        "SELECT DISTINCT dedupe_key FROM tasks WHERE status = 'DISMISSED' AND dedupe_key != '' AND closed_at > ? LIMIT 50",
+        arrayOf((now - DISMISS_MEMORY).toString()),
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
+    /** Inserts a new task or updates the matching open one. Returns "created", "updated" or "skipped". */
+    fun merge(draft: TaskDraft, sourceApp: String, sourceKey: String, now: Long): String {
+        val db = writableDatabase
+        if (draft.dedupeKey.isNotEmpty() && draft.dedupeKey in dismissedKeys(now)) return "skipped"
+        val existing = draft.updatesTaskId?.takeIf { openTaskExists(it) }
+            ?: draft.dedupeKey.takeIf { it.isNotEmpty() }?.let { key ->
+                db.rawQuery(
+                    "SELECT id FROM tasks WHERE dedupe_key = ? AND status IN ('OPEN', 'SNOOZED') LIMIT 1", arrayOf(key),
+                ).use { if (it.moveToFirst()) it.getLong(0) else null }
+            }
+        val values = ContentValues().apply {
+            put("title", draft.title)
+            put("notes", draft.notes)
+            put("language", draft.language)
+            if (draft.deadline != null) put("deadline", draft.deadline) else putNull("deadline")
+            if (draft.remindAt != null) put("remind_at", draft.remindAt) else putNull("remind_at")
+            put("priority", draft.priority)
+            put("snooze_plan", TaskPrompt.encodePlan(draft))
+            put("dedupe_key", draft.dedupeKey)
+            put("updated", now)
+        }
+        return if (existing != null) {
+            db.update("tasks", values, "id = ?", arrayOf(existing.toString()))
+            "updated"
+        } else {
+            values.put("status", TaskStatus.OPEN.name)
+            values.put("source_app", sourceApp)
+            values.put("source_key", sourceKey)
+            values.put("created", now)
+            db.insertOrThrow("tasks", null, values)
+            "created"
+        }
+    }
+
+    private fun openTaskExists(id: Long): Boolean = readableDatabase.rawQuery(
+        "SELECT 1 FROM tasks WHERE id = ? AND status IN ('OPEN', 'SNOOZED')", arrayOf(id.toString()),
+    ).use { it.moveToFirst() }
+
     /** Drops notifications that were never sent, e.g. when Tasks is turned off. Tasks themselves stay. */
     fun clearInbox() {
         writableDatabase.delete("task_inbox", null, null)
@@ -116,6 +192,8 @@ class TaskStore private constructor(context: Context) : SQLiteOpenHelper(context
     companion object {
         /** Longest notification body kept, and later sent to the provider. */
         const val MAX_BODY = 1000
+        private const val MAX_ATTEMPTS = 3
+        private const val DISMISS_MEMORY = 30L * 86_400_000L
 
         @Volatile private var instance: TaskStore? = null
 

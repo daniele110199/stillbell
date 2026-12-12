@@ -32,6 +32,7 @@ import android.widget.Switch
 import android.widget.TextView
 import android.widget.Toast
 import app.stillbell.tasks.Provider
+import app.stillbell.tasks.ProviderException
 import app.stillbell.tasks.Task
 import app.stillbell.tasks.TaskStatus
 import app.stillbell.tasks.TasksModule
@@ -87,6 +88,19 @@ class MainActivity : Activity() {
         }
     }
 
+    private var tasksSignature = ""
+    private val refreshTasks = object : Runnable {
+        override fun run() {
+            if (signatureOfTasks() != tasksSignature) show(scroll.scrollY)
+            else if (visible && page == Page.TASKS && draft == null) root.postDelayed(this, 3000)
+        }
+    }
+
+    private fun signatureOfTasks(): String {
+        val status = TasksModule.status(this)
+        return "${TasksModule.pendingCount(this)}|${status.lastRun}|${TasksModule.tasks(this).size}"
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         page = savedInstanceState?.getString("page")?.let(Page::valueOf) ?: Page.RULES
@@ -111,6 +125,7 @@ class MainActivity : Activity() {
     override fun onPause() {
         visible = false
         root.removeCallbacks(refreshHistory)
+        root.removeCallbacks(refreshTasks)
         super.onPause()
     }
 
@@ -158,7 +173,10 @@ class MainActivity : Activity() {
     }
 
     private fun show(position: Int = 0): Unit = with(ui) {
-        if (::root.isInitialized) root.removeCallbacks(refreshHistory)
+        if (::root.isInitialized) {
+            root.removeCallbacks(refreshHistory)
+            root.removeCallbacks(refreshTasks)
+        }
         historyPanel = null
         root = column().apply {
             setBackgroundColor(Tone.background)
@@ -1159,17 +1177,31 @@ class MainActivity : Activity() {
             content.addView(infoCard(
                 "Tasks is on", "${setup.provider.label} · ${setup.model}", "check", Tone.mint, Tone.green,
             ))
+            val status = TasksModule.status(this@MainActivity)
+            if (status.keyRejected || status.error != null) {
+                content.gap(8)
+                content.addView(infoCard(
+                    if (status.keyRejected) "API key rejected" else "Last run had a problem",
+                    (status.error ?: "") + if (status.keyRejected) " Turn Tasks off and paste a new key." else " Stillbell will try again.",
+                    "close", Tone.pink, Tone.rose,
+                ))
+            }
             content.gap(8)
             val waiting = TasksModule.pendingCount(this@MainActivity)
-            content.addView(infoCard(
+            content.addView(option(
                 "Waiting for the agent",
                 when (waiting) {
-                    0 -> "Notifications matched by a Make task rule queue here until the agent turns them into tasks."
-                    1 -> "1 notification queued. The agent step arrives in the next update."
-                    else -> "$waiting notifications queued. The agent step arrives in the next update."
+                    0 -> if (status.lastRun > 0) "Nothing waiting. Last run ${clock.format(Date(status.lastRun))}" +
+                        (if (status.created > 0) ", ${status.created} new" else "") + "."
+                    else "Notifications matched by a Make task rule queue here for a couple of minutes, then go to ${setup.provider.label} together."
+                    1 -> "1 notification. Tap to send now."
+                    else -> "$waiting notifications. Tap to send now."
                 },
                 "stack", Tone.blue, Tone.navy,
-            ))
+            ) {
+                TasksModule.sendNow(this@MainActivity)
+                Toast.makeText(this@MainActivity, "Sending when the network is available", Toast.LENGTH_SHORT).show()
+            })
             content.gap(21)
             content.addView(section("To do"))
             content.gap(9)
@@ -1189,6 +1221,8 @@ class MainActivity : Activity() {
                         show()
                     }.show()
             })
+            tasksSignature = signatureOfTasks()
+            root.postDelayed(refreshTasks, 3000)
         }
     }
 
@@ -1208,7 +1242,11 @@ class MainActivity : Activity() {
         content.gap(9)
         content.addView(row().apply {
             Provider.entries.forEach { provider ->
-                addView(chip(provider.label, tasksProvider == provider) {
+                addView(chip(if (provider.supported) provider.label else "${provider.label} · soon", tasksProvider == provider) {
+                    if (!provider.supported) {
+                        Toast.makeText(this@MainActivity, "${provider.label} support is coming soon", Toast.LENGTH_SHORT).show()
+                        return@chip
+                    }
                     val previous = tasksProvider
                     tasksProvider = provider
                     if (tasksModel.isBlank() || tasksModel == previous?.defaultModel) tasksModel = provider.defaultModel
@@ -1241,12 +1279,15 @@ class MainActivity : Activity() {
             })
         })
         content.gap(8)
+        content.addView(button("Choose from your models", "search") { fetchModels(provider) }, LinearLayout.LayoutParams(-1, -2))
+        content.gap(8)
         content.addView(text(
-            "Your key is encrypted on this phone with Android Keystore and is only ever sent to ${provider.label}. " +
-                "Testing the key and listing models come in the next update.",
+            "Your key is encrypted on this phone with Android Keystore and is only ever sent to ${provider.label}.",
             12, Tone.secondary,
         ))
         content.gap(18)
+        content.addView(button("Test with a sample notification", "bell") { testSetup(provider) }, LinearLayout.LayoutParams(-1, -2))
+        content.gap(8)
         content.addView(button("Turn on Tasks", "check", primary = true) {
             val problem = TasksModule.validate(tasksProvider, tasksModel, tasksKey)
             if (problem != null) {
@@ -1263,9 +1304,71 @@ class MainActivity : Activity() {
         }, LinearLayout.LayoutParams(-1, -2))
     }
 
+    /** Runs a blocking provider call off the main thread and shows the result or its error. */
+    private fun <T> providerCall(working: String, call: () -> T, done: (T) -> Unit) {
+        hideKeyboard()
+        val progress = AlertDialog.Builder(this).setMessage(working).setCancelable(false).show()
+        Thread {
+            val result = runCatching(call)
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                progress.dismiss()
+                result.onSuccess(done).onFailure { error ->
+                    val message = (error as? ProviderException)?.message ?: "Something went wrong: ${error.javaClass.simpleName}"
+                    AlertDialog.Builder(this).setTitle("That didn't work").setMessage(message)
+                        .setPositiveButton("OK", null).show()
+                }
+            }
+        }.start()
+    }
+
+    private fun fetchModels(provider: Provider) {
+        if (tasksKey.isBlank()) {
+            Toast.makeText(this, "Paste your API key first", Toast.LENGTH_SHORT).show()
+            return
+        }
+        providerCall("Loading models…", { TasksModule.models(provider, tasksKey) }) { models ->
+            if (models.isEmpty()) {
+                Toast.makeText(this, "No models found for this key", Toast.LENGTH_SHORT).show()
+                return@providerCall
+            }
+            AlertDialog.Builder(this).setTitle("Choose a model")
+                .setItems(models.toTypedArray()) { _, index ->
+                    tasksModel = models[index]
+                    show(scroll.scrollY)
+                }.show()
+        }
+    }
+
+    private fun testSetup(provider: Provider) {
+        val problem = TasksModule.validate(provider, tasksModel, tasksKey)
+        if (problem != null) {
+            Toast.makeText(this, problem, Toast.LENGTH_SHORT).show()
+            return
+        }
+        providerCall("Asking ${provider.label}…", { TasksModule.test(provider, tasksModel, tasksKey) }) { draft ->
+            val message = if (draft == null) "The model answered, but didn't make a task from the sample. Try another model."
+            else buildString {
+                appendLine(draft.title)
+                if (draft.notes.isNotBlank()) appendLine(draft.notes)
+                appendLine()
+                draft.deadline?.let { appendLine("Deadline: ${moment(it)}") }
+                draft.remindAt?.let { appendLine("Reminder: ${moment(it)}") }
+                if (draft.snoozeAllowed && draft.snoozeOptions.isNotEmpty()) {
+                    appendLine("Snooze: " + draft.snoozeOptions.joinToString(", ") { it.label })
+                }
+                append("Priority: ${draft.priority}")
+            }
+            AlertDialog.Builder(this).setTitle(if (draft == null) "Connected" else "It works")
+                .setMessage(message).setPositiveButton("OK", null).show()
+        }
+    }
+
+    private fun moment(time: Long) = "${date.format(Date(time))} · ${clock.format(Date(time))}"
+
     private fun taskCard(task: Task) = with(ui) {
         val passed = task.status == TaskStatus.PASSED
-        val deadline = task.deadline?.let { "${date.format(Date(it))} · ${clock.format(Date(it))}" }
+        val deadline = task.deadline?.let { "Due ${moment(it)}" }
         val detail = listOfNotNull(
             if (passed) "Passed" else if (task.status == TaskStatus.SNOOZED) "Snoozed" else null,
             deadline,

@@ -2,9 +2,15 @@
 package app.stillbell.tasks
 
 import android.content.Context
+import java.time.ZoneId
+import java.time.ZonedDateTime
+import java.util.Locale
 
 /** What the Tasks tab shows about the current setup. The API key itself is never exposed. */
 data class TasksSetup(val provider: Provider, val model: String)
+
+/** How the last agent run went. */
+data class TasksStatus(val lastRun: Long, val error: String?, val keyRejected: Boolean, val created: Int)
 
 /**
  * The only entry point the app uses. Tasks is off until the user picks a provider and pastes
@@ -16,6 +22,10 @@ object TasksModule {
     private const val KEY_MODEL = "model"
     private const val KEY_SECRET = "api_key"
     private const val KEY_ACTIVE = "active"
+    private const val KEY_LAST_RUN = "last_run"
+    private const val KEY_ERROR = "last_error"
+    private const val KEY_REJECTED = "key_rejected"
+    private const val KEY_CREATED = "last_created"
 
     private fun prefs(context: Context) =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
@@ -38,6 +48,7 @@ object TasksModule {
         apiKey.isBlank() -> "Paste your ${provider.label} API key"
         apiKey.trim().any { it.isWhitespace() } -> "The API key shouldn't contain spaces"
         model.isBlank() -> "Enter a model name"
+        !provider.supported -> "${provider.label} support is coming soon"
         else -> null
     }
 
@@ -50,11 +61,15 @@ object TasksModule {
             .putString(KEY_MODEL, model.trim())
             .putString(KEY_SECRET, sealed)
             .putBoolean(KEY_ACTIVE, true)
+            .remove(KEY_ERROR)
+            .remove(KEY_REJECTED)
             .commit()
+            .also { if (it && pendingCount(context) > 0) TaskAgent.schedule(context, now = true) }
     }
 
     /** Turns Tasks off: deletes the key and unsent notifications. Existing tasks stay. */
     fun deactivate(context: Context) {
+        TaskAgent.cancel(context)
         prefs(context).edit().clear().commit()
         KeyVault.delete()
         TaskStore.get(context).clearInbox()
@@ -74,10 +89,58 @@ object TasksModule {
     ): Boolean {
         if (!isActive(context)) return false
         TaskStore.get(context).enqueue(InboxEntry(0, key, app, title, body, conversation, time))
+        TaskAgent.schedule(context)
         return true
     }
 
     fun pendingCount(context: Context): Int = TaskStore.get(context).pendingCount()
 
     fun tasks(context: Context): List<Task> = TaskStore.get(context).active()
+
+    fun status(context: Context): TasksStatus = prefs(context).run {
+        TasksStatus(
+            getLong(KEY_LAST_RUN, 0),
+            getString(KEY_ERROR, null),
+            getBoolean(KEY_REJECTED, false),
+            getInt(KEY_CREATED, 0),
+        )
+    }
+
+    internal fun noteResult(context: Context, error: String?, rejected: Boolean, created: Int = 0) {
+        prefs(context).edit()
+            .putLong(KEY_LAST_RUN, System.currentTimeMillis())
+            .putString(KEY_ERROR, error)
+            .putBoolean(KEY_REJECTED, rejected)
+            .putInt(KEY_CREATED, created)
+            .apply()
+    }
+
+    /** Sends the queue now instead of waiting for the batch window (still needs a network). */
+    fun sendNow(context: Context) {
+        if (isActive(context)) TaskAgent.schedule(context, now = true)
+    }
+
+    /**
+     * Tries a key and model with a made-up notification, before anything is saved.
+     * Blocking: call it off the main thread. Throws [ProviderException] with a readable message.
+     */
+    fun test(provider: Provider, model: String, apiKey: String): TaskDraft? {
+        val client = provider.client() ?: throw ProviderException(-1, "${provider.label} support is coming soon")
+        val zone = ZoneId.systemDefault()
+        val now = ZonedDateTime.now(zone)
+        val sample = PromptNotification(
+            1, "Calendar", "Dentist appointment",
+            "Reminder: check-up with Dr. Keller on Tuesday at 15:00. Please arrive 10 minutes early.",
+            "", now.toInstant().toEpochMilli(),
+        )
+        val answer = client.complete(
+            model.trim(), apiKey.trim(), TaskPrompt.system(zone, Locale.getDefault()),
+            TaskPrompt.user(now, listOf(sample), emptyList(), emptyList()), TaskPrompt.schema,
+        )
+        return TaskPrompt.parse(answer, zone).firstOrNull { it.isTask }
+    }
+
+    /** Lists the models the key can use. Blocking: call it off the main thread. */
+    fun models(provider: Provider, apiKey: String): List<String> =
+        provider.client()?.models(apiKey.trim()) ?: throw ProviderException(-1, "${provider.label} support is coming soon")
 }

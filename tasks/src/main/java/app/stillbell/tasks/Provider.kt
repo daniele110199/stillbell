@@ -10,6 +10,14 @@ enum class Provider(val label: String, val defaultModel: String, val keyHint: St
     OPENAI("OpenAI", "gpt-6-luna", "sk-…"),
     GOOGLE("Google", "gemini-3.5-flash-lite", "AIza…");
 
+    /** OpenAI and Google adapters come next; until then they can't be chosen. */
+    val supported: Boolean get() = client() != null
+
+    internal fun client(): ProviderClient? = when (this) {
+        ANTHROPIC -> AnthropicClient
+        OPENAI, GOOGLE -> null
+    }
+
     companion object {
         fun from(name: String?): Provider? = entries.firstOrNull { it.name == name }
     }
