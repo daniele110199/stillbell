@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- Only used while Tasks is on, and only to reach the AI provider the user chose. -->
+    <!-- Used for OpenAI setup checks and task processing. -->
     <uses-permission android:name="android.permission.INTERNET" />
     <!-- Lets the sync job wait for a network connection. -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
@@ -13,7 +13,6 @@
 
     <!-- The assistants a task's request can be handed to, and the calendar's "new event" screen. -->
     <queries>
-        <package android:name="com.anthropic.claude" />
         <package android:name="com.openai.chatgpt" />
         <intent>
             <action android:name="android.intent.action.INSERT" />

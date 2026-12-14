@@ -16,7 +16,6 @@ import android.widget.Toast
  * assistant's own connectors (Gmail, GitHub…) do the work. Saved by [name], so don't rename.
  */
 enum class Assistant(val label: String, val packageName: String, private val webUrl: String) {
-    CLAUDE("Claude", "com.anthropic.claude", "https://claude.ai/new?q="),
     CHATGPT("ChatGPT", "com.openai.chatgpt", "https://chatgpt.com/?q=");
 
     /** The app's share screen when it's installed; otherwise the website with the request in the URL. */
@@ -28,7 +27,7 @@ enum class Assistant(val label: String, val packageName: String, private val web
     }
 
     companion object {
-        fun from(name: String?): Assistant = entries.firstOrNull { it.name == name } ?: CLAUDE
+        fun from(name: String?): Assistant = entries.firstOrNull { it.name == name } ?: CHATGPT
 
         /**
          * Opens the chosen assistant with [taskId]'s request, from an activity or a notification

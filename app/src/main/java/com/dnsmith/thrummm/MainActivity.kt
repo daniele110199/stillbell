@@ -76,8 +76,7 @@ class MainActivity : Activity() {
     private var entries = emptyList<LogEntry>()
     private var visible = false
     // Tasks setup form. The key is deliberately not saved in instance state.
-    private var tasksProvider: Provider? = null
-    private var tasksModel = ""
+    private var tasksModel = Provider.OPENAI.defaultModel
     private var tasksKey = ""
     private lateinit var root: LinearLayout
     private lateinit var scroll: ScrollView
@@ -1247,22 +1246,11 @@ class MainActivity : Activity() {
                 } else requestPermissions(TaskCalendar.PERMISSIONS, CALENDAR_REQUEST)
             })
             content.gap(8)
-            val assistant = TasksModule.assistant(this@MainActivity)
-            content.addView(option(
-                "Ask ${assistant.label}",
-                "Tasks with work for an assistant get a button that opens ${assistant.label} with the request ready. Tap to change.",
+            content.addView(infoCard(
+                "Ask ChatGPT",
+                "Tap Ask ChatGPT on a task to copy the request and open ChatGPT. Review it before sending.",
                 "spark", Tone.lavender, Tone.violet,
-            ) {
-                val all = Assistant.entries
-                AlertDialog.Builder(this@MainActivity).setTitle("Hand requests to")
-                    .setSingleChoiceItems(all.map { it.label }.toTypedArray(), all.indexOf(assistant)) { dialog, which ->
-                        TasksModule.setAssistant(this@MainActivity, all[which])
-                        dialog.dismiss()
-                        show(scroll.scrollY)
-                    }
-                    .setNegativeButton("Cancel", null)
-                    .show()
-            })
+            ))
             content.gap(21)
             if (!manager.areNotificationsEnabled()) {
                 content.gap(8)
@@ -1305,31 +1293,13 @@ class MainActivity : Activity() {
     private fun StillUi.tasksSetupForm() {
         content.addView(infoCard(
             "Turn notifications into a to-do list",
-            "Notifications matched by a Make task rule are sent to the AI provider you choose, which turns " +
-                "them into tasks with reminders. Nothing leaves your phone until you turn this on.",
+            "Turning on Tasks sends pending notifications, future Make task matches and task context to OpenAI. " +
+                "The sample test and model list also use the API.",
             "check", Tone.lavender, Tone.violet,
         ))
         content.gap(21)
-        content.addView(section("Provider"))
-        content.gap(9)
-        content.addView(row().apply {
-            Provider.entries.forEach { provider ->
-                addView(chip(if (provider.supported) provider.label else "${provider.label} · soon", tasksProvider == provider) {
-                    if (!provider.supported) {
-                        Toast.makeText(this@MainActivity, "${provider.label} support is coming soon", Toast.LENGTH_SHORT).show()
-                        return@chip
-                    }
-                    val previous = tasksProvider
-                    tasksProvider = provider
-                    if (tasksModel.isBlank() || tasksModel == previous?.defaultModel) tasksModel = provider.defaultModel
-                    show(scroll.scrollY)
-                })
-                gap(8)
-            }
-        })
-        val provider = tasksProvider ?: return
-        content.gap(21)
-        content.addView(section("API key"))
+        val provider = Provider.OPENAI
+        content.addView(section("OpenAI API key"))
         content.gap(9)
         content.addView(panel().apply {
             padding(this, 16, 6)
@@ -1354,14 +1324,14 @@ class MainActivity : Activity() {
         content.addView(button("Choose from your models", "search") { fetchModels(provider) }, LinearLayout.LayoutParams(-1, -2))
         content.gap(8)
         content.addView(text(
-            "Your key is encrypted on this phone with Android Keystore and is only ever sent to ${provider.label}.",
+            "Use a key from the OpenAI organization with your API credits. Your key is encrypted on this phone with Android Keystore and is only ever sent to ${provider.label}.",
             12, Tone.secondary,
         ))
         content.gap(18)
         content.addView(button("Test with a sample notification", "bell") { testSetup(provider) }, LinearLayout.LayoutParams(-1, -2))
         content.gap(8)
         content.addView(button("Turn on Tasks", "check", primary = true) {
-            val problem = TasksModule.validate(tasksProvider, tasksModel, tasksKey)
+            val problem = TasksModule.validate(provider, tasksModel, tasksKey)
             if (problem != null) {
                 Toast.makeText(this@MainActivity, problem, Toast.LENGTH_SHORT).show()
                 return@button
@@ -1369,8 +1339,7 @@ class MainActivity : Activity() {
             hideKeyboard()
             if (TasksModule.activate(this@MainActivity, provider, tasksModel, tasksKey)) {
                 tasksKey = ""
-                tasksProvider = null
-                tasksModel = ""
+                tasksModel = provider.defaultModel
                 show()
                 if (!manager.areNotificationsEnabled()) requestReminderAccess()
             } else Toast.makeText(this@MainActivity, "Couldn't save the key", Toast.LENGTH_SHORT).show()

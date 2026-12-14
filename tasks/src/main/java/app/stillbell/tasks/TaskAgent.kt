@@ -42,7 +42,7 @@ internal object TaskAgent {
     fun process(context: Context): Outcome {
         val setup = TasksModule.setup(context) ?: return Outcome.STOPPED
         if (TasksModule.status(context).keyRejected) return Outcome.STOPPED
-        val client = setup.provider.client() ?: return Outcome.STOPPED
+        val client = setup.provider.client()
         val apiKey = TasksModule.apiKey(context)
         if (apiKey == null) {
             TasksModule.noteResult(context, "Couldn't read the saved key. Turn Tasks off and on again.", rejected = true)

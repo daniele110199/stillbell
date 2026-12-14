@@ -41,9 +41,13 @@ Stillbell checks rules from top to bottom and runs the first enabled match. Text
 
 ### Tasks (in development)
 
-The **Tasks** tab turns notifications into a to-do list using an AI provider you choose: Anthropic, OpenAI or Google. Tasks is off until you pick a provider, paste your own API key and tap **Turn on Tasks**. The key is encrypted on the phone with Android Keystore. Then add a rule with the **Make task** action. Matching notifications stay in the shade, and Stillbell queues a copy for the agent.
+The **Tasks** tab uses the OpenAI Responses API. If your plan includes [monthly API credits](https://help.openai.com/en/articles/20001626-api-credits-benefit-for-eligible-chatgpt-subscriptions), claim them and [create a dedicated key](https://platform.openai.com/api-keys) in a project under the linked organization. API usage beyond the grant may incur charges.
 
-This build only queues notifications. Sending them to the provider, reminders and snoozing come in the next updates, so this version still makes no network connections.
+1. In **Tasks**, paste the key. Stillbell encrypts it on the phone with Android Keystore. A previous provider’s key cannot be reused.
+2. Keep `gpt-6-luna` or enter a model supporting structured outputs. **Test with a sample notification** makes a real API request.
+3. Tap **Turn on Tasks** and add a **Make task** rule. Matching notifications stay in the shade. Stillbell sends queued notifications (including any pending before the switch), open task context and dismissed task identifiers to OpenAI in batches with `store: false`.
+
+**Ask ChatGPT** copies a draft to the clipboard and opens ChatGPT for review. If the app is unavailable, the draft is included in the browser URL.
 
 ### How Android handles alerts
 
@@ -51,7 +55,7 @@ Stillbell acts after Android posts a notification, so the source app’s sound o
 
 ## Privacy
 
-Stillbell works offline and has no Android internet permission. With history enabled, it stores up to 500 recent entries on the device, including the notification title, text, and rule outcome. Android may redact sensitive content before Stillbell receives it. Use **Settings → History** to turn off recording or clear existing entries.
+Core notification rules work offline. Stillbell uses internet access for Tasks setup checks and processing. With history enabled, it stores up to 500 recent entries on the device, including the notification title, text, and rule outcome. Android may redact sensitive content before Stillbell receives it. Use **Settings → History** to turn off recording or clear existing entries.
 
 ## Build from source
 

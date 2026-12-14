@@ -50,7 +50,6 @@ object TasksModule {
         apiKey.isBlank() -> "Paste your ${provider.label} API key"
         apiKey.trim().any { it.isWhitespace() } -> "The API key shouldn't contain spaces"
         model.isBlank() -> "Enter a model name"
-        !provider.supported -> "${provider.label} support is coming soon"
         else -> null
     }
 
@@ -94,7 +93,7 @@ object TasksModule {
         prefs(context).edit().putString(KEY_ASSISTANT, assistant.name).apply()
     }
 
-    /** For the provider adapters in milestone 2. Never log or display the result. */
+    /** For the task agent. Never log or display the result. */
     internal fun apiKey(context: Context): String? =
         prefs(context).getString(KEY_SECRET, null)?.let(KeyVault::decrypt)
 
@@ -158,7 +157,7 @@ object TasksModule {
      * Blocking: call it off the main thread. Throws [ProviderException] with a readable message.
      */
     fun test(provider: Provider, model: String, apiKey: String): TaskDraft? {
-        val client = provider.client() ?: throw ProviderException(-1, "${provider.label} support is coming soon")
+        val client = provider.client()
         val zone = ZoneId.systemDefault()
         val now = ZonedDateTime.now(zone)
         val sample = PromptNotification(
@@ -175,5 +174,5 @@ object TasksModule {
 
     /** Lists the models the key can use. Blocking: call it off the main thread. */
     fun models(provider: Provider, apiKey: String): List<String> =
-        provider.client()?.models(apiKey.trim()) ?: throw ProviderException(-1, "${provider.label} support is coming soon")
+        provider.client().models(apiKey.trim())
 }
